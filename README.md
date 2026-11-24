@@ -74,7 +74,7 @@ MesaLog is organized into layers/components with well-defined responsibilities:
    Implements adversarial search algorithms to select moves. `src/ai.pl` provides minimax plus fail-soft alpha-beta pruning over the generic game contract, with perspective-relative terminal evaluation, matching move-selection APIs, configurable depth limits, a cut-off evaluation hook, and AI controllers for the engine. `src/ai_stats.pl` compares both algorithms by counting expanded successor states.
 
 7. **Heuristics (`heuristics`)**  
-   Manages evaluation functions, features, predefined heuristics, and custom weighted heuristics.
+   Manages evaluation functions, features, predefined heuristics, and custom weighted heuristics. `src/heuristics.pl` defines the common evaluation API, the built-in catalog, and the weighted heuristic compiler; concrete games contribute features through the multifile `known_feature/2` and `feature_value/5` hooks.
 
 8. **Explanation and traceability (`explanation`)**  
    Facilitates the interpretation of validations, evaluations, and AI decisions (e.g., why a move was chosen or discarded).
@@ -123,10 +123,11 @@ mesalog/
     ├── phase4_minimax_tests.pl       # Phase 4 plain minimax checks
     ├── phase4_alpha_beta_tests.pl    # Phase 4 alpha-beta pruning checks
     ├── phase4_search_control_tests.pl # Phase 4 depth control and engine AI controllers
-    └── phase4_validation_tests.pl    # Phase 4 known scenarios and search comparison
+    ├── phase4_validation_tests.pl    # Phase 4 known scenarios and search comparison
+    └── phase5_heuristic_framework_tests.pl # Phase 5 heuristic framework validation
 ```
 
-> This structure reflects the project's planned organization; files and their contents may evolve during development. Currently implemented modules are `src/game.pl`, `src/engine.pl`, `src/mesalog.pl`, `src/arbiter.pl`, `src/explanation.pl`, `src/ai.pl`, `src/ai_stats.pl`, `src/games/nim.pl`, `src/games/tic_tac_toe.pl`, and `src/games/connect_four.pl`, validated by `tests/phase1_core_tests.pl`, `tests/phase2_nim_tests.pl`, `tests/phase2_tic_tac_toe_tests.pl`, `tests/phase2_connect_four_tests.pl`, `tests/phase2_conformance_tests.pl`, `tests/phase3_arbiter_tests.pl`, `tests/phase3_explanation_tests.pl`, `tests/phase3_engine_integration_tests.pl`, `tests/phase3_conformance_tests.pl`, `tests/phase4_minimax_tests.pl`, `tests/phase4_alpha_beta_tests.pl`, `tests/phase4_search_control_tests.pl`, and `tests/phase4_validation_tests.pl`. The runnable demo is `examples/ai_demo.pl`.
+> This structure reflects the project's planned organization; files and their contents may evolve during development. Currently implemented modules are `src/game.pl`, `src/engine.pl`, `src/mesalog.pl`, `src/arbiter.pl`, `src/explanation.pl`, `src/ai.pl`, `src/ai_stats.pl`, `src/games/nim.pl`, `src/games/tic_tac_toe.pl`, and `src/games/connect_four.pl`, validated by `tests/phase1_core_tests.pl`, `tests/phase2_nim_tests.pl`, `tests/phase2_tic_tac_toe_tests.pl`, `tests/phase2_connect_four_tests.pl`, `tests/phase2_conformance_tests.pl`, `tests/phase3_arbiter_tests.pl`, `tests/phase3_explanation_tests.pl`, `tests/phase3_engine_integration_tests.pl`, `tests/phase3_conformance_tests.pl`, `tests/phase4_minimax_tests.pl`, `tests/phase4_alpha_beta_tests.pl`, `tests/phase4_search_control_tests.pl`, `tests/phase4_validation_tests.pl`, and `tests/phase5_heuristic_framework_tests.pl`. The runnable demo is `examples/ai_demo.pl`.
 
 ## 🔌 Generic Game Interface
 
@@ -285,6 +286,33 @@ AI vs first_legal Tic-Tac-Toe match (depth 2)
   ...
   result: win(x)
 ```
+
+### 🧠 Heuristic Framework API (Phase 5.1)
+
+`src/heuristics.pl` decouples evaluation from search. A heuristic is either a named built-in or a weighted feature list, and both use the same evaluation path:
+
+```prolog
+?- heuristics:available_features(tic_tac_toe, Features).
+Features = [center, material, mobility].
+
+?- State = ttt_state([[x,x,e],[o,o,x],[o,e,o]], x),
+   heuristics:evaluate(builtin(material), tic_tac_toe, State, x, Score).
+Score = -0.1111111111111111.
+
+?- heuristics:evaluate(weighted([center-3, mobility-1]), tic_tac_toe, State, x, Score).
+Score = -0.78125.
+```
+
+`builtin(material)`, `builtin(positional)`, and `builtin(mobility)` compile to `weighted([material-1])`, `weighted([center-1])`, and `weighted([mobility-1])`. Custom weights also accept tuple notation, for example `weighted([(center, 3), (mobility, 1)])`.
+
+Every feature value and final score is normalized to `[-1, 1]` relative to the fixed `Perspective` player, matching the AI's terminal score convention. `heuristic_terms/3` validates the configuration before evaluation: unknown features, empty weight lists, malformed pairs, and unknown built-ins raise Prolog errors. Games contribute features by adding clauses to the multifile hooks `heuristics:known_feature/2` and `heuristics:feature_value/5`.
+
+| Feature | Nim | Tic-Tac-Toe | Connect Four |
+|---|---|---|---|
+| `material` | neutral (shared heaps) | mark difference / 9 | piece difference / 42 |
+| `center` | neutral (no board) | center cell ownership | center-column control / 6 |
+| `mobility` | non-empty heaps, relative to the player to move | completable-line difference / 8 | completable-line difference / 69 |
+| `threats` | zero Nim-sum control | - | - |
 
 ## ⚖️ Arbiter, Validation, and Explainability
 
@@ -449,8 +477,11 @@ swipl -q -g "consult('tests/phase4_search_control_tests.pl'), run_tests, halt."
 # Phase 4 validation and comparison tests
 swipl -q -g "consult('tests/phase4_validation_tests.pl'), run_tests, halt."
 
+# Phase 5 heuristic framework tests
+swipl -q -g "consult('tests/phase5_heuristic_framework_tests.pl'), run_tests, halt."
+
 # All current tests
-swipl -q -g "consult('tests/phase1_core_tests.pl'), consult('tests/phase2_nim_tests.pl'), consult('tests/phase2_tic_tac_toe_tests.pl'), consult('tests/phase2_connect_four_tests.pl'), consult('tests/phase2_conformance_tests.pl'), consult('tests/phase3_arbiter_tests.pl'), consult('tests/phase3_explanation_tests.pl'), consult('tests/phase3_engine_integration_tests.pl'), consult('tests/phase3_conformance_tests.pl'), consult('tests/phase4_minimax_tests.pl'), consult('tests/phase4_alpha_beta_tests.pl'), consult('tests/phase4_search_control_tests.pl'), consult('tests/phase4_validation_tests.pl'), (run_tests -> halt(0) ; halt(1))"
+swipl -q -g "consult('tests/phase1_core_tests.pl'), consult('tests/phase2_nim_tests.pl'), consult('tests/phase2_tic_tac_toe_tests.pl'), consult('tests/phase2_connect_four_tests.pl'), consult('tests/phase2_conformance_tests.pl'), consult('tests/phase3_arbiter_tests.pl'), consult('tests/phase3_explanation_tests.pl'), consult('tests/phase3_engine_integration_tests.pl'), consult('tests/phase3_conformance_tests.pl'), consult('tests/phase4_minimax_tests.pl'), consult('tests/phase4_alpha_beta_tests.pl'), consult('tests/phase4_search_control_tests.pl'), consult('tests/phase4_validation_tests.pl'), consult('tests/phase5_heuristic_framework_tests.pl'), (run_tests -> halt(0) ; halt(1))"
 ```
 
 ### ▶️ Start a Match
@@ -485,6 +516,8 @@ swipl -q -g "consult('tests/phase1_core_tests.pl'), consult('tests/phase2_nim_te
 ?- configure_search(ai1, [algorithm(alphabeta), depth(4)]).
 ```
 
+`configure_heuristic/2` and `configure_search/2` are planned names. The implemented Phase 5.1 API is `heuristics:evaluate/5`, `heuristics:heuristic_terms/3`, and `heuristics:available_features/2`; linking a configured heuristic to AI search is planned for a later subphase.
+
 ### 📈 Query History and Statistics
 
 ```prolog
@@ -496,7 +529,7 @@ swipl -q -g "consult('tests/phase1_core_tests.pl'), consult('tests/phase2_nim_te
 
 ## 🚧 Project Status
 
-MesaLog is in the **design and early implementation phase**. This README describes the vision, planned architecture, and target capabilities of the system (generic engine, games, minimax/alpha-beta AI, configurable heuristics, explainable arbiter, DSL, and history/statistics).
+MesaLog has a **working implementation of the core engine, games, arbiter, explanations, and minimax/alpha-beta AI**, with the configurable heuristic system under construction. This README describes the architecture, current APIs, and target capabilities of the system (generic engine, games, adversarial search, configurable heuristics, explainable arbiter, DSL, and history/statistics).
 
 **Phase 1 (Core Architecture & Generic Engine) progress:**
 - **Completed:** Generic game interface contract (`src/game.pl`), match engine with controller-based step transitions (`src/engine.pl`), module integration/composition and structured validation/error flow (`src/mesalog.pl`), and minimal interface-conformance/smoke validation tests (`tests/phase1_core_tests.pl`).
@@ -523,6 +556,10 @@ MesaLog is in the **design and early implementation phase**. This README describ
 - **Completed (Subphase 3 - Search control):** `src/ai.pl` unifies both algorithms under a depth parameter. `minimax/5`, `alpha_beta/5`, `choose_best_move/6`, and `choose_best_move_alpha_beta/6` accept a ply budget or `unlimited`; terminal states are evaluated before the cut-off check, and non-terminal cut-off nodes use `ai:evaluate/4` (neutral `0` by default, overridable through the multifile hook `ai:evaluation_hook/4`). AI move sources are installed as `ai(minimax)`, `ai(alpha_beta)`, `ai(minimax, Depth)`, and `ai(alpha_beta, Depth)` clauses of the multifile `engine:choose_move/5` hook, so `engine:step_match/3` and `mesalog:explain_step/3` work with AI controllers. Validated by `tests/phase4_search_control_tests.pl`.
 - **Completed (Subphase 4 - Validation and comparison):** `src/ai_stats.pl` adds `search_report/6`, `compare_search/5`, and `print_comparison/5`, counting expanded successors through a multifile counting wrapper without changing search code. `tests/phase4_validation_tests.pl` checks known Nim/Tic-Tac-Toe results (zero-position losses, winning moves, immediate wins, blocks), minimax/alpha-beta equivalence with and without depth limits, and that alpha-beta expands fewer nodes while returning the same score. `examples/ai_demo.pl` demonstrates move selection, search comparison, and a complete AI-driven engine match.
 - **Pending in Phase 4:** none. Phase 4 is complete; later phases add configurable heuristics, the move DSL, and history/statistics.
+
+**Phase 5 (User-Configurable Heuristic System) progress:**
+- **Completed (Subphase 1 - Heuristic framework):** `src/heuristics.pl` defines the common evaluation API with `evaluate/5`, `heuristic_terms/3`, `available_features/2`, `builtin_heuristic/2`, and `perspective_sign/3`. It supports `builtin(material)`, `builtin(positional)`, `builtin(mobility)`, and custom `weighted(...)` lists, validates configurations with `must_be/2` and explicit domain errors, and normalizes every score to `[-1, 1]` relative to a fixed perspective. Nim, Tic-Tac-Toe, and Connect Four contribute game-specific features through multifile `known_feature/2` and `feature_value/5` clauses; Nim declares `material` and `center` as neutral because its heaps are shared. Validated by `tests/phase5_heuristic_framework_tests.pl`.
+- **Pending in Phase 5:** extended feature extraction and score conventions, named profiles/configuration loading, connecting heuristic selection to minimax/alpha-beta node evaluation and per-agent configurations, and final validation with demos.
 
 The module structure, exact predicate signatures, and definitive commands/queries may be refined as development progresses.
 
