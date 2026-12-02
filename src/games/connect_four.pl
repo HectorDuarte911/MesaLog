@@ -2,6 +2,7 @@
 
 :- use_module('../game').
 :- use_module('../heuristics', []).
+:- use_module(library(lists)).
 
 % Connect Four game module for MesaLog (Phase 2, Subphase 3).
 %
@@ -314,6 +315,8 @@ center_column_count(Board, Player, Count) :-
 heuristics:known_feature(connect_four, material).
 heuristics:known_feature(connect_four, center).
 heuristics:known_feature(connect_four, mobility).
+heuristics:known_feature(connect_four, open_threats).
+heuristics:known_feature(connect_four, pressure).
 
 % material: piece difference normalized by the 42 board cells.
 heuristics:feature_value(connect_four, State, Perspective, material, Value) :-
@@ -351,3 +354,58 @@ heuristic_own_counts(red, Features, Own, Opponent) :-
 heuristic_own_counts(yellow, Features, Own, Opponent) :-
     Own = Features.yellow_count,
     Opponent = Features.red_count.
+
+% ---------------------------------------------------------------------------
+% Extended feature extraction (Phase 5, Subphase 2)
+% ---------------------------------------------------------------------------
+
+% open_threats: immediate winning lines (three marks and one empty), normalized
+% by the 69 four-cell lines.
+heuristics:feature_value(connect_four, State, Perspective, open_threats, Value) :-
+    game:features(connect_four, State, Features),
+    Board = Features.board,
+    other_player(Perspective, Opponent),
+    threat_line_count(Board, Perspective, OwnThreats),
+    threat_line_count(Board, Opponent, OpponentThreats),
+    Value is (OwnThreats - OpponentThreats) / 69.
+
+% pressure: progress accumulated over lines that are still open for the player.
+% A line contributes one point per own mark, so the maximum is 69 * 4 = 276.
+heuristics:feature_value(connect_four, State, Perspective, pressure, Value) :-
+    game:features(connect_four, State, Features),
+    Board = Features.board,
+    other_player(Perspective, Opponent),
+    line_pressure(Board, Perspective, OwnPressure),
+    line_pressure(Board, Opponent, OpponentPressure),
+    Value is (OwnPressure - OpponentPressure) / 276.
+
+% threat_line_count(+Board, +Player, -Count)
+% Counts four-cell lines with exactly three Player marks and one empty cell.
+threat_line_count(Board, Player, Count) :-
+    findall(Line,
+            (   line4(Line),
+                line_marks(Board, Line, Marks),
+                mark_occurrences(Marks, Player, 3),
+                mark_occurrences(Marks, e, 1)
+            ),
+            Lines),
+    length(Lines, Count).
+
+% line_pressure(+Board, +Player, -Total)
+% Sums Player marks over four-cell lines without opponent marks.
+line_pressure(Board, Player, Total) :-
+    other_player(Player, Opponent),
+    findall(OwnCount,
+            (   line4(Line),
+                line_marks(Board, Line, Marks),
+                \+ member(Opponent, Marks),
+                mark_occurrences(Marks, Player, OwnCount)
+            ),
+            Counts),
+    sum_list(Counts, Total).
+
+% mark_occurrences(+Marks, +Mark, -Count)
+% Counts exact occurrences of Mark in a line.
+mark_occurrences(Marks, Mark, Count) :-
+    findall(1, (member(Cell, Marks), Cell == Mark), Ones),
+    length(Ones, Count).

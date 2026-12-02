@@ -3,6 +3,7 @@
     heuristic_terms/3,
     available_features/2,
     builtin_heuristic/2,
+    feature_value/5,
     perspective_sign/3
 ]).
 
@@ -10,7 +11,7 @@
 :- use_module(library(lists)).
 :- use_module(library(error)).
 
-% Heuristic framework for MesaLog (Phase 5, Subphase 1).
+% Heuristic framework for MesaLog (Phase 5, Subphases 1-2).
 %
 % This module decouples evaluation strategy from search. A heuristic is either
 % a named built-in or a weighted combination of game features. Game modules

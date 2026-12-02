@@ -209,6 +209,7 @@ heuristics:known_feature(nim, material).
 heuristics:known_feature(nim, center).
 heuristics:known_feature(nim, mobility).
 heuristics:known_feature(nim, threats).
+heuristics:known_feature(nim, endgame).
 
 % Nim heaps are shared, so there is no player-owned material or board position.
 % These features are declared as neutral to keep every built-in selectable.
@@ -233,5 +234,15 @@ heuristics:feature_value(nim, State, Perspective, threats, Value) :-
     heuristics:perspective_sign(Features.current_player, Perspective, Sign),
     (   Features.nim_sum =:= 0
     ->  Value is -Sign
+    ;   Value = 0
+    ).
+
+% endgame: with exactly one non-empty heap the player to move takes everything
+% and wins immediately, so the value follows the side that owns the turn.
+heuristics:feature_value(nim, State, Perspective, endgame, Value) :-
+    game:features(nim, State, Features),
+    heuristics:perspective_sign(Features.current_player, Perspective, Sign),
+    (   Features.non_empty_heaps =:= 1
+    ->  Value = Sign
     ;   Value = 0
     ).

@@ -74,7 +74,7 @@ MesaLog is organized into layers/components with well-defined responsibilities:
    Implements adversarial search algorithms to select moves. `src/ai.pl` provides minimax plus fail-soft alpha-beta pruning over the generic game contract, with perspective-relative terminal evaluation, matching move-selection APIs, configurable depth limits, a cut-off evaluation hook, and AI controllers for the engine. `src/ai_stats.pl` compares both algorithms by counting expanded successor states.
 
 7. **Heuristics (`heuristics`)**  
-   Manages evaluation functions, features, predefined heuristics, and custom weighted heuristics. `src/heuristics.pl` defines the common evaluation API, the built-in catalog, and the weighted heuristic compiler; concrete games contribute features through the multifile `known_feature/2` and `feature_value/5` hooks.
+   Manages evaluation functions, features, predefined heuristics, and custom weighted heuristics. `src/heuristics.pl` defines the common evaluation API, the built-in catalog, and the weighted heuristic compiler; concrete games contribute features through the multifile `known_feature/2` and `feature_value/5` hooks, including extended threat, pressure, and endgame features.
 
 8. **Explanation and traceability (`explanation`)**  
    Facilitates the interpretation of validations, evaluations, and AI decisions (e.g., why a move was chosen or discarded).
@@ -124,7 +124,8 @@ mesalog/
     ├── phase4_alpha_beta_tests.pl    # Phase 4 alpha-beta pruning checks
     ├── phase4_search_control_tests.pl # Phase 4 depth control and engine AI controllers
     ├── phase4_validation_tests.pl    # Phase 4 known scenarios and search comparison
-    └── phase5_heuristic_framework_tests.pl # Phase 5 heuristic framework validation
+    ├── phase5_heuristic_framework_tests.pl # Phase 5 heuristic framework validation
+    └── phase5_feature_extraction_tests.pl # Phase 5 extended feature extraction
 ```
 
 > This structure reflects the project's planned organization; files and their contents may evolve during development. Currently implemented modules are `src/game.pl`, `src/engine.pl`, `src/mesalog.pl`, `src/arbiter.pl`, `src/explanation.pl`, `src/ai.pl`, `src/ai_stats.pl`, `src/games/nim.pl`, `src/games/tic_tac_toe.pl`, and `src/games/connect_four.pl`, validated by `tests/phase1_core_tests.pl`, `tests/phase2_nim_tests.pl`, `tests/phase2_tic_tac_toe_tests.pl`, `tests/phase2_connect_four_tests.pl`, `tests/phase2_conformance_tests.pl`, `tests/phase3_arbiter_tests.pl`, `tests/phase3_explanation_tests.pl`, `tests/phase3_engine_integration_tests.pl`, `tests/phase3_conformance_tests.pl`, `tests/phase4_minimax_tests.pl`, `tests/phase4_alpha_beta_tests.pl`, `tests/phase4_search_control_tests.pl`, `tests/phase4_validation_tests.pl`, and `tests/phase5_heuristic_framework_tests.pl`. The runnable demo is `examples/ai_demo.pl`.
@@ -287,13 +288,13 @@ AI vs first_legal Tic-Tac-Toe match (depth 2)
   result: win(x)
 ```
 
-### 🧠 Heuristic Framework API (Phase 5.1)
+### 🧠 Heuristic Framework API (Phase 5.1-5.2)
 
 `src/heuristics.pl` decouples evaluation from search. A heuristic is either a named built-in or a weighted feature list, and both use the same evaluation path:
 
 ```prolog
 ?- heuristics:available_features(tic_tac_toe, Features).
-Features = [center, material, mobility].
+Features = [center, material, mobility, open_threats, pressure].
 
 ?- State = ttt_state([[x,x,e],[o,o,x],[o,e,o]], x),
    heuristics:evaluate(builtin(material), tic_tac_toe, State, x, Score).
@@ -301,18 +302,30 @@ Score = -0.1111111111111111.
 
 ?- heuristics:evaluate(weighted([center-3, mobility-1]), tic_tac_toe, State, x, Score).
 Score = -0.78125.
+
+?- heuristics:feature_value(tic_tac_toe, State, x, open_threats, Score).
+Score = -0.125.
 ```
 
 `builtin(material)`, `builtin(positional)`, and `builtin(mobility)` compile to `weighted([material-1])`, `weighted([center-1])`, and `weighted([mobility-1])`. Custom weights also accept tuple notation, for example `weighted([(center, 3), (mobility, 1)])`.
 
-Every feature value and final score is normalized to `[-1, 1]` relative to the fixed `Perspective` player, matching the AI's terminal score convention. `heuristic_terms/3` validates the configuration before evaluation: unknown features, empty weight lists, malformed pairs, and unknown built-ins raise Prolog errors. Games contribute features by adding clauses to the multifile hooks `heuristics:known_feature/2` and `heuristics:feature_value/5`.
+Every feature value and final score is normalized to `[-1, 1]` relative to the fixed `Perspective` player, matching the AI's terminal score convention. `heuristic_terms/3` validates the configuration before evaluation: unknown features, empty weight lists, malformed pairs, and unknown built-ins raise Prolog errors. Games contribute features by adding clauses to the multifile hooks `heuristics:known_feature/2` and `heuristics:feature_value/5`; individual values can be inspected through `heuristics:feature_value/5` (wrapped in `once/1` when determinism matters).
+
+Phase 5.2 adds two general board features and one Nim endgame feature:
+
+- **`open_threats`** counts immediate winning lines. In Tic-Tac-Toe a threat is a line with two own marks and one empty cell; in Connect Four it is a four-cell line with three own marks and one empty cell. The value is `(own_threats - opponent_threats) / total_lines`.
+- **`pressure`** measures accumulated progress on lines that still contain no opponent mark. Each open line contributes one point per own mark, so the value is `(own_pressure - opponent_pressure) / (total_lines * marks_needed)`: `24` for Tic-Tac-Toe (`8 * 3`) and `276` for Connect Four (`69 * 4`).
+- **`endgame`** applies only to Nim. With exactly one non-empty heap the player to move can take everything and win, so the value is `+1` for the perspective player and `-1` when the opponent owns the turn.
 
 | Feature | Nim | Tic-Tac-Toe | Connect Four |
 |---|---|---|---|
 | `material` | neutral (shared heaps) | mark difference / 9 | piece difference / 42 |
 | `center` | neutral (no board) | center cell ownership | center-column control / 6 |
 | `mobility` | non-empty heaps, relative to the player to move | completable-line difference / 8 | completable-line difference / 69 |
+| `open_threats` | - | immediate-win line difference / 8 | immediate-win line difference / 69 |
+| `pressure` | - | open-line progress difference / 24 | open-line progress difference / 276 |
 | `threats` | zero Nim-sum control | - | - |
+| `endgame` | one non-empty heap, relative to the player to move | - | - |
 
 ## ⚖️ Arbiter, Validation, and Explainability
 
@@ -480,8 +493,11 @@ swipl -q -g "consult('tests/phase4_validation_tests.pl'), run_tests, halt."
 # Phase 5 heuristic framework tests
 swipl -q -g "consult('tests/phase5_heuristic_framework_tests.pl'), run_tests, halt."
 
+# Phase 5 feature extraction tests
+swipl -q -g "consult('tests/phase5_feature_extraction_tests.pl'), run_tests, halt."
+
 # All current tests
-swipl -q -g "consult('tests/phase1_core_tests.pl'), consult('tests/phase2_nim_tests.pl'), consult('tests/phase2_tic_tac_toe_tests.pl'), consult('tests/phase2_connect_four_tests.pl'), consult('tests/phase2_conformance_tests.pl'), consult('tests/phase3_arbiter_tests.pl'), consult('tests/phase3_explanation_tests.pl'), consult('tests/phase3_engine_integration_tests.pl'), consult('tests/phase3_conformance_tests.pl'), consult('tests/phase4_minimax_tests.pl'), consult('tests/phase4_alpha_beta_tests.pl'), consult('tests/phase4_search_control_tests.pl'), consult('tests/phase4_validation_tests.pl'), consult('tests/phase5_heuristic_framework_tests.pl'), (run_tests -> halt(0) ; halt(1))"
+swipl -q -g "consult('tests/phase1_core_tests.pl'), consult('tests/phase2_nim_tests.pl'), consult('tests/phase2_tic_tac_toe_tests.pl'), consult('tests/phase2_connect_four_tests.pl'), consult('tests/phase2_conformance_tests.pl'), consult('tests/phase3_arbiter_tests.pl'), consult('tests/phase3_explanation_tests.pl'), consult('tests/phase3_engine_integration_tests.pl'), consult('tests/phase3_conformance_tests.pl'), consult('tests/phase4_minimax_tests.pl'), consult('tests/phase4_alpha_beta_tests.pl'), consult('tests/phase4_search_control_tests.pl'), consult('tests/phase4_validation_tests.pl'), consult('tests/phase5_heuristic_framework_tests.pl'), consult('tests/phase5_feature_extraction_tests.pl'), (run_tests -> halt(0) ; halt(1))"
 ```
 
 ### ▶️ Start a Match
@@ -558,8 +574,9 @@ MesaLog has a **working implementation of the core engine, games, arbiter, expla
 - **Pending in Phase 4:** none. Phase 4 is complete; later phases add configurable heuristics, the move DSL, and history/statistics.
 
 **Phase 5 (User-Configurable Heuristic System) progress:**
-- **Completed (Subphase 1 - Heuristic framework):** `src/heuristics.pl` defines the common evaluation API with `evaluate/5`, `heuristic_terms/3`, `available_features/2`, `builtin_heuristic/2`, and `perspective_sign/3`. It supports `builtin(material)`, `builtin(positional)`, `builtin(mobility)`, and custom `weighted(...)` lists, validates configurations with `must_be/2` and explicit domain errors, and normalizes every score to `[-1, 1]` relative to a fixed perspective. Nim, Tic-Tac-Toe, and Connect Four contribute game-specific features through multifile `known_feature/2` and `feature_value/5` clauses; Nim declares `material` and `center` as neutral because its heaps are shared. Validated by `tests/phase5_heuristic_framework_tests.pl`.
-- **Pending in Phase 5:** extended feature extraction and score conventions, named profiles/configuration loading, connecting heuristic selection to minimax/alpha-beta node evaluation and per-agent configurations, and final validation with demos.
+- **Completed (Subphase 1 - Heuristic framework):** `src/heuristics.pl` defines the common evaluation API with `evaluate/5`, `heuristic_terms/3`, `available_features/2`, `builtin_heuristic/2`, `feature_value/5`, and `perspective_sign/3`. It supports `builtin(material)`, `builtin(positional)`, `builtin(mobility)`, and custom `weighted(...)` lists, validates configurations with `must_be/2` and explicit domain errors, and normalizes every score to `[-1, 1]` relative to a fixed perspective. Nim, Tic-Tac-Toe, and Connect Four contribute game-specific features through multifile `known_feature/2` and `feature_value/5` clauses; Nim declares `material` and `center` as neutral because its heaps are shared. Validated by `tests/phase5_heuristic_framework_tests.pl`.
+- **Completed (Subphase 2 - Feature extraction and evaluation):** extended game features with consistent perspective-relative normalization. Tic-Tac-Toe and Connect Four add `open_threats` (immediate winning-line difference divided by 8 and 69 lines respectively) and `pressure` (progress over open lines divided by `24` and `276`). Nim adds `endgame`, which recognizes the single-non-empty-heap immediate win for the player to move. Feature extraction reuses the existing `line/1`, `line4/1`, `line_marks/3`, and `game:features/3` helpers instead of duplicating board scans. Validated by `tests/phase5_feature_extraction_tests.pl`.
+- **Pending in Phase 5:** named profiles/configuration loading, connecting heuristic selection to minimax/alpha-beta node evaluation and per-agent configurations, and final validation with demos.
 
 The module structure, exact predicate signatures, and definitive commands/queries may be refined as development progresses.
 

@@ -27,9 +27,9 @@ test(features_are_contributed_by_each_game) :-
     heuristics:available_features(nim, NimFeatures),
     heuristics:available_features(tic_tac_toe, TttFeatures),
     heuristics:available_features(connect_four, C4Features),
-    assertion(NimFeatures == [center, material, mobility, threats]),
-    assertion(TttFeatures == [center, material, mobility]),
-    assertion(C4Features == [center, material, mobility]).
+    assertion(NimFeatures == [center, endgame, material, mobility, threats]),
+    assertion(TttFeatures == [center, material, mobility, open_threats, pressure]),
+    assertion(C4Features == [center, material, mobility, open_threats, pressure]).
 
 test(builtin_catalog_maps_to_weighted_features) :-
     heuristics:builtin_heuristic(material, Material),
