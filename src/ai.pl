@@ -1,23 +1,30 @@
 :- module(ai, [
     minimax/4,
     minimax/5,
+    minimax/6,
     choose_best_move/5,
     choose_best_move/6,
+    choose_best_move/7,
     alpha_beta/4,
     alpha_beta/5,
+    alpha_beta/6,
     choose_best_move_alpha_beta/5,
     choose_best_move_alpha_beta/6,
-    evaluate/4
+    choose_best_move_alpha_beta/7,
+    evaluate/4,
+    evaluate/5
 ]).
 
 :- use_module(game).
 :- use_module(engine, []).
+:- use_module(heuristics, []).
 :- use_module(library(lists)).
 :- use_module(library(error)).
 
-:- discontiguous best_alpha_beta_move/8.
+:- discontiguous best_alpha_beta_move/9.
+:- discontiguous best_alpha_beta_move/10.
 
-% AI search module for MesaLog (Phase 4, Subphases 1-3).
+% AI search module for MesaLog (Phase 4, Subphases 1-3; Phase 5.4).
 %
 % This module implements plain minimax and fail-soft alpha-beta pruning over
 % the generic game contract. It does not depend on any concrete game. Both
@@ -47,6 +54,20 @@
 % - ai(minimax) and ai(alpha_beta) are unbounded engine controllers.
 % - ai(minimax, Depth) and ai(alpha_beta, Depth) are depth-limited controllers.
 % - They are installed as clauses of the multifile engine:choose_move/5 hook.
+%
+% Heuristic integration (Phase 5.4):
+% - evaluate/4 keeps the Phase 4 cut-off behavior (evaluation_hook/4 or 0).
+% - evaluate/5 adds an explicit Heuristic argument. The sentinel none selects
+%   the Phase 4 behavior; any builtin/weighted/profile term is evaluated through
+%   heuristics:evaluate/5.
+% - minimax/6, alpha_beta/6, choose_best_move/7, and
+%   choose_best_move_alpha_beta/7 thread the heuristic through the whole search,
+%   so every cut-off node uses the same configuration.
+% - Engine controllers accept ai(Algorithm), ai(Algorithm, Depth), and
+%   ai(Algorithm, Depth, Heuristic). The three-argument form carries a heuristic
+%   alongside the depth budget, using unlimited for an unbounded search. Each
+%   Player-Controller pair can therefore use a different heuristic.
+
 
 % Evaluation hook for non-terminal cut-off nodes. Components such as the
 % heuristic system can add clauses as ai:evaluation_hook/4 in later phases.
@@ -93,6 +114,25 @@ evaluate(Game, State, Perspective, Score) :-
     ;   Score = 0
     ).
 
+%% evaluate(+Game, +State, +Perspective, +Heuristic, -Score)
+% Heuristic-aware fallback. The sentinel none preserves the Phase 4 behavior,
+% while builtin/weighted/profile terms delegate to the heuristic framework.
+% Keeping none separate means existing evaluation_hook/4 clauses stay valid.
+evaluate(Game, State, Perspective, none, Score) :-
+    !,
+    evaluate(Game, State, Perspective, Score).
+evaluate(Game, State, Perspective, Heuristic, Score) :-
+    heuristics:evaluate(Heuristic, Game, State, Perspective, Score).
+
+% check_heuristic(+Game, +Heuristic)
+% Validates a heuristic configuration once, before the tree is explored. This
+% turns an unknown feature/profile or an empty weight list into an immediate
+% typed error instead of a failure deep inside a cut-off node.
+check_heuristic(_Game, none) :-
+    !.
+check_heuristic(Game, Heuristic) :-
+    heuristics:heuristic_terms(Game, Heuristic, _).
+
 % ---------------------------------------------------------------------------
 % Plain minimax
 % ---------------------------------------------------------------------------
@@ -106,23 +146,32 @@ minimax(Game, State, Perspective, Score) :-
 %% minimax(+Game, +State, +Perspective, +Depth, -Score)
 % Depth-limited minimax. Depth is either unlimited or a non-negative integer.
 minimax(Game, State, Perspective, Depth, Score) :-
-    check_depth(Depth),
-    minimax_search(Game, State, Perspective, Depth, Score),
+    minimax(Game, State, Perspective, Depth, none, Score),
     !.
 
-% minimax_search(+Game, +State, +Perspective, +Depth, -Score)
+%% minimax(+Game, +State, +Perspective, +Depth, +Heuristic, -Score)
+% Depth-limited heuristic minimax. none keeps the Phase 4 fallback; any other
+% term is resolved and validated once, then evaluated at every cut-off node.
+minimax(Game, State, Perspective, Depth, Heuristic, Score) :-
+    check_depth(Depth),
+    check_heuristic(Game, Heuristic),
+    minimax_search(Game, State, Perspective, Depth, Heuristic, Score),
+    !.
+
+% minimax_search(+Game, +State, +Perspective, +Depth, +Heuristic, -Score)
 % Terminal states are evaluated first, then the depth budget is checked, then
 % successors are explored. This order guarantees a real terminal result is never
-% replaced by the cut-off fallback.
-minimax_search(Game, State, Perspective, Depth, Score) :-
+% replaced by the heuristic fallback.
+minimax_search(Game, State, Perspective, Depth, Heuristic, Score) :-
     (   game:terminal_state(Game, State, Result)
     ->  terminal_score(Result, Perspective, Score)
     ;   depth_cutoff(Depth)
-    ->  evaluate(Game, State, Perspective, Score)
+    ->  evaluate(Game, State, Perspective, Heuristic, Score)
     ;   next_depth(Depth, NextDepth),
         game:current_player(Game, State, Player),
         once(game:legal_moves(Game, State, Moves)),
-        child_scores(Game, State, Perspective, NextDepth, Moves, Scores),
+        child_scores(Game, State, Perspective, NextDepth, Heuristic, Moves,
+                     Scores),
         (   Scores == []
         ->  Score = 0
         ;   Player == Perspective
@@ -131,15 +180,17 @@ minimax_search(Game, State, Perspective, Depth, Score) :-
         )
     ).
 
-% child_scores(+Game, +State, +Perspective, +Depth, +Moves, -Scores)
+% child_scores(+Game, +State, +Perspective, +Depth, +Heuristic, +Moves,
+%              -Scores)
 % Collects the value of every successor at the same remaining depth.
 % findall/3 performs the exploration by backtracking over Moves and applying
 % each move immutably.
-child_scores(Game, State, Perspective, Depth, Moves, Scores) :-
+child_scores(Game, State, Perspective, Depth, Heuristic, Moves, Scores) :-
     findall(ChildScore,
             (   member(Move, Moves),
                 game:apply_move(Game, State, Move, NextState),
-                minimax_search(Game, NextState, Perspective, Depth, ChildScore)
+                minimax_search(Game, NextState, Perspective, Depth, Heuristic,
+                               ChildScore)
             ),
             Scores).
 
@@ -162,7 +213,16 @@ choose_best_move(Game, State, Perspective, Move, Score) :-
 %% choose_best_move(+Game, +State, +Perspective, +Depth, -Move, -Score)
 % Depth-limited move selection for Perspective.
 choose_best_move(Game, State, Perspective, Depth, Move, Score) :-
+    choose_best_move(Game, State, Perspective, Depth, none, Move, Score),
+    !.
+
+%% choose_best_move(+Game, +State, +Perspective, +Depth, +Heuristic, -Move,
+%%                  -Score)
+% Depth-limited heuristic move selection. The heuristic is validated once and
+% then used for every cut-off node reached while scoring the root moves.
+choose_best_move(Game, State, Perspective, Depth, Heuristic, Move, Score) :-
     check_depth(Depth),
+    check_heuristic(Game, Heuristic),
     game:current_player(Game, State, Perspective),
     once(game:legal_moves(Game, State, Moves)),
     Moves \== [],
@@ -171,7 +231,7 @@ choose_best_move(Game, State, Perspective, Depth, Move, Score) :-
             (   member(SelectedMove, Moves),
                 game:apply_move(Game, State, SelectedMove, NextState),
                 minimax_search(Game, NextState, Perspective, NextDepth,
-                               ChildScore)
+                               Heuristic, ChildScore)
             ),
             ScoredMoves),
     ScoredMoves \== [],
@@ -209,66 +269,80 @@ alpha_beta(Game, State, Perspective, Score) :-
 %% alpha_beta(+Game, +State, +Perspective, +Depth, -Score)
 % Depth-limited alpha-beta value, equivalent to minimax/5 at the same depth.
 alpha_beta(Game, State, Perspective, Depth, Score) :-
-    check_depth(Depth),
-    lower_bound(Lower),
-    upper_bound(Upper),
-    alpha_beta_search(Game, State, Perspective, Depth, Lower, Upper, Score),
+    alpha_beta(Game, State, Perspective, Depth, none, Score),
     !.
 
-% alpha_beta_search(+Game, +State, +Perspective, +Depth, +Alpha, +Beta, -Score)
+%% alpha_beta(+Game, +State, +Perspective, +Depth, +Heuristic, -Score)
+% Depth-limited heuristic alpha-beta value. none keeps the Phase 4 fallback;
+% any other term is resolved and validated once, then evaluated at every cut-off
+% node. Pruning behavior does not depend on the heuristic.
+alpha_beta(Game, State, Perspective, Depth, Heuristic, Score) :-
+    check_depth(Depth),
+    check_heuristic(Game, Heuristic),
+    lower_bound(Lower),
+    upper_bound(Upper),
+    alpha_beta_search(Game, State, Perspective, Depth, Heuristic, Lower, Upper,
+                      Score),
+    !.
+
+% alpha_beta_search(+Game, +State, +Perspective, +Depth, +Heuristic, +Alpha,
+%                   +Beta, -Score)
 % Fail-soft alpha-beta: on a cutoff the tightened bound is returned instead of
 % the unconditional bound. This keeps the value as informative as possible
 % without changing the decision at the root.
-alpha_beta_search(Game, State, Perspective, Depth, Alpha, Beta, Score) :-
+alpha_beta_search(Game, State, Perspective, Depth, Heuristic, Alpha, Beta,
+                  Score) :-
     (   game:terminal_state(Game, State, Result)
     ->  terminal_score(Result, Perspective, Score)
     ;   depth_cutoff(Depth)
-    ->  evaluate(Game, State, Perspective, Score)
+    ->  evaluate(Game, State, Perspective, Heuristic, Score)
     ;   next_depth(Depth, NextDepth),
         game:current_player(Game, State, Player),
         once(game:legal_moves(Game, State, Moves)),
         (   Moves == []
         ->  Score = 0
         ;   Player == Perspective
-        ->  alpha_beta_max(Game, State, Perspective, NextDepth, Moves,
-                           Alpha, Beta, Score)
-        ;   alpha_beta_min(Game, State, Perspective, NextDepth, Moves,
-                           Alpha, Beta, Score)
+        ->  alpha_beta_max(Game, State, Perspective, NextDepth, Heuristic,
+                           Moves, Alpha, Beta, Score)
+        ;   alpha_beta_min(Game, State, Perspective, NextDepth, Heuristic,
+                           Moves, Alpha, Beta, Score)
         )
     ).
 
-% alpha_beta_max(+Game, +State, +Perspective, +Depth, +Moves, +Alpha, +Beta,
-%                -Score)
+% alpha_beta_max(+Game, +State, +Perspective, +Depth, +Heuristic, +Moves,
+%                +Alpha, +Beta, -Score)
 % Maximizing node. Alpha is the best value found so far by an ancestor; once it
 % reaches Beta, the opponent can force a position no better than an already
 % available alternative, so the remaining moves are skipped.
-alpha_beta_max(_Game, _State, _Perspective, _Depth, [], Alpha, _Beta, Alpha).
-alpha_beta_max(Game, State, Perspective, Depth, [Move|Rest], Alpha, Beta,
-               Score) :-
+alpha_beta_max(_Game, _State, _Perspective, _Depth, _Heuristic, [], Alpha,
+               _Beta, Alpha).
+alpha_beta_max(Game, State, Perspective, Depth, Heuristic, [Move|Rest], Alpha,
+               Beta, Score) :-
     game:apply_move(Game, State, Move, NextState),
-    alpha_beta_search(Game, NextState, Perspective, Depth, Alpha, Beta,
-                      ChildScore),
+    alpha_beta_search(Game, NextState, Perspective, Depth, Heuristic, Alpha,
+                      Beta, ChildScore),
     Alpha1 is max(Alpha, ChildScore),
     (   Alpha1 >= Beta
     ->  Score = Alpha1
-    ;   alpha_beta_max(Game, State, Perspective, Depth, Rest, Alpha1, Beta,
-                       Score)
+    ;   alpha_beta_max(Game, State, Perspective, Depth, Heuristic, Rest,
+                       Alpha1, Beta, Score)
     ).
 
-% alpha_beta_min(+Game, +State, +Perspective, +Depth, +Moves, +Alpha, +Beta,
-%                -Score)
-% Minimizing node, symmetric to alpha_beta_max/8.
-alpha_beta_min(_Game, _State, _Perspective, _Depth, [], _Alpha, Beta, Beta).
-alpha_beta_min(Game, State, Perspective, Depth, [Move|Rest], Alpha, Beta,
-               Score) :-
+% alpha_beta_min(+Game, +State, +Perspective, +Depth, +Heuristic, +Moves,
+%                +Alpha, +Beta, -Score)
+% Minimizing node, symmetric to alpha_beta_max/9.
+alpha_beta_min(_Game, _State, _Perspective, _Depth, _Heuristic, [], _Alpha,
+               Beta, Beta).
+alpha_beta_min(Game, State, Perspective, Depth, Heuristic, [Move|Rest], Alpha,
+               Beta, Score) :-
     game:apply_move(Game, State, Move, NextState),
-    alpha_beta_search(Game, NextState, Perspective, Depth, Alpha, Beta,
-                      ChildScore),
+    alpha_beta_search(Game, NextState, Perspective, Depth, Heuristic, Alpha,
+                      Beta, ChildScore),
     Beta1 is min(Beta, ChildScore),
     (   Beta1 =< Alpha
     ->  Score = Beta1
-    ;   alpha_beta_min(Game, State, Perspective, Depth, Rest, Alpha, Beta1,
-                       Score)
+    ;   alpha_beta_min(Game, State, Perspective, Depth, Heuristic, Rest,
+                       Alpha, Beta1, Score)
     ).
 
 %% choose_best_move_alpha_beta(+Game, +State, +Perspective, -Move, -Score)
@@ -282,48 +356,59 @@ choose_best_move_alpha_beta(Game, State, Perspective, Move, Score) :-
 %%                             -Score)
 % Depth-limited root-level move selection using alpha-beta.
 choose_best_move_alpha_beta(Game, State, Perspective, Depth, Move, Score) :-
+    choose_best_move_alpha_beta(Game, State, Perspective, Depth, none, Move,
+                                Score),
+    !.
+
+%% choose_best_move_alpha_beta(+Game, +State, +Perspective, +Depth,
+%%                             +Heuristic, -Move, -Score)
+% Root-level heuristic move selection using alpha-beta. The heuristic is
+% validated once and then shared by every cut-off node visited under the root.
+choose_best_move_alpha_beta(Game, State, Perspective, Depth, Heuristic, Move,
+                            Score) :-
     check_depth(Depth),
+    check_heuristic(Game, Heuristic),
     game:current_player(Game, State, Perspective),
     once(game:legal_moves(Game, State, Moves)),
     Moves \== [],
     next_depth(Depth, NextDepth),
     lower_bound(Lower),
     upper_bound(Upper),
-    best_alpha_beta_move(Game, State, Perspective, NextDepth, Moves, Lower,
-                         Upper, Score-Move),
+    best_alpha_beta_move(Game, State, Perspective, NextDepth, Heuristic, Moves,
+                         Lower, Upper, Score-Move),
     !.
 
-% best_alpha_beta_move(+Game, +State, +Perspective, +Depth, +Moves, +Alpha,
-%                      +Beta, -Best)
+% best_alpha_beta_move(+Game, +State, +Perspective, +Depth, +Heuristic, +Moves,
+%                      +Alpha, +Beta, -Best)
 % Walks the root moves, narrowing Alpha after each child search and carrying the
 % best candidate found so far. A root cutoff can only happen if a score reaches
 % the upper bound; in that case the current candidate is already best.
-best_alpha_beta_move(Game, State, Perspective, Depth, [Move|Rest], Alpha,
-                     Beta, Best) :-
+best_alpha_beta_move(Game, State, Perspective, Depth, Heuristic, [Move|Rest],
+                     Alpha, Beta, Best) :-
     game:apply_move(Game, State, Move, NextState),
-    alpha_beta_search(Game, NextState, Perspective, Depth, Alpha, Beta,
-                      ChildScore),
+    alpha_beta_search(Game, NextState, Perspective, Depth, Heuristic, Alpha,
+                      Beta, ChildScore),
     Alpha1 is max(Alpha, ChildScore),
     (   Alpha1 >= Beta
     ->  Best = ChildScore-Move
-    ;   best_alpha_beta_move(Game, State, Perspective, Depth, Rest, Alpha1,
-                             Beta, ChildScore-Move, Best)
+    ;   best_alpha_beta_move(Game, State, Perspective, Depth, Heuristic, Rest,
+                             Alpha1, Beta, ChildScore-Move, Best)
     ).
 
-best_alpha_beta_move(_Game, _State, _Perspective, _Depth, [], _Alpha, _Beta,
-                     Best, Best).
+best_alpha_beta_move(_Game, _State, _Perspective, _Depth, _Heuristic, [],
+                     _Alpha, _Beta, Best, Best).
 
-best_alpha_beta_move(Game, State, Perspective, Depth, [Move|Rest], Alpha,
-                     Beta, Current, Best) :-
+best_alpha_beta_move(Game, State, Perspective, Depth, Heuristic, [Move|Rest],
+                     Alpha, Beta, Current, Best) :-
     game:apply_move(Game, State, Move, NextState),
-    alpha_beta_search(Game, NextState, Perspective, Depth, Alpha, Beta,
-                      ChildScore),
+    alpha_beta_search(Game, NextState, Perspective, Depth, Heuristic, Alpha,
+                      Beta, ChildScore),
     Alpha1 is max(Alpha, ChildScore),
     (   Alpha1 >= Beta
     ->  Best = ChildScore-Move
     ;   better_scored_move(Current, ChildScore-Move, Next),
-        best_alpha_beta_move(Game, State, Perspective, Depth, Rest, Alpha1,
-                             Beta, Next, Best)
+        best_alpha_beta_move(Game, State, Perspective, Depth, Heuristic, Rest,
+                             Alpha1, Beta, Next, Best)
     ).
 
 % better_scored_move(+Earlier, +Later, -Best)
@@ -349,3 +434,9 @@ engine:choose_move(ai(minimax, Depth), Game, State, Player, Move) :-
     choose_best_move(Game, State, Player, Depth, Move, _).
 engine:choose_move(ai(alpha_beta, Depth), Game, State, Player, Move) :-
     choose_best_move_alpha_beta(Game, State, Player, Depth, Move, _).
+engine:choose_move(ai(minimax, Depth, Heuristic), Game, State, Player, Move) :-
+    choose_best_move(Game, State, Player, Depth, Heuristic, Move, _).
+engine:choose_move(ai(alpha_beta, Depth, Heuristic), Game, State, Player,
+                   Move) :-
+    choose_best_move_alpha_beta(Game, State, Player, Depth, Heuristic, Move,
+                                _).

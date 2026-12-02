@@ -35,6 +35,7 @@ Thanks to this separation, the same engine can run different games as long as th
   - Selection from a catalog of predefined heuristics.
   - Definition of custom heuristics as weighted feature lists.
   - Support for named profiles/configurations.
+  - Heuristic-aware minimax/alpha-beta search with one configuration per agent.
 - **Arbiter and explainable validation**: legality checking of moves and justification of rejections.
 - **Move and state explanation**: support for inspecting why a decision or evaluation was made.
 - **Move DSL**: expressive notation for entering moves.
@@ -110,7 +111,8 @@ mesalog/
 │       ├── tic_tac_toe.pl   # Tic-Tac-Toe implementation
 │       └── connect_four.pl  # Connect Four implementation
 ├── examples/                # Runnable demo queries
-│   └── ai_demo.pl           # Phase 4 AI move/comparison/match demo
+│   ├── ai_demo.pl           # Phase 4 AI move/comparison/match demo
+│   └── heuristics_demo.pl   # Phase 5 profiles, heuristic search, and per-agent match
 └── tests/                   # Tests and demo queries
     ├── phase1_core_tests.pl         # Phase 1 interface/engine/integration checks
     ├── phase2_nim_tests.pl           # Phase 2 Nim game module checks
@@ -127,10 +129,12 @@ mesalog/
     ├── phase4_validation_tests.pl    # Phase 4 known scenarios and search comparison
     ├── phase5_heuristic_framework_tests.pl # Phase 5 heuristic framework validation
     ├── phase5_feature_extraction_tests.pl # Phase 5 extended feature extraction
-    └── phase5_profiles_tests.pl # Phase 5 named profiles and configuration loading
+    ├── phase5_profiles_tests.pl # Phase 5 named profiles and configuration loading
+    ├── phase5_ai_integration_tests.pl # Phase 5 heuristic search and per-agent controllers
+    └── phase5_validation_tests.pl # Phase 5 end-to-end validation and demo checks
 ```
 
-> This structure reflects the project's planned organization; files and their contents may evolve during development. Currently implemented modules are `src/game.pl`, `src/engine.pl`, `src/mesalog.pl`, `src/arbiter.pl`, `src/explanation.pl`, `src/ai.pl`, `src/ai_stats.pl`, `src/heuristics.pl`, `src/games/nim.pl`, `src/games/tic_tac_toe.pl`, and `src/games/connect_four.pl`, with named profiles in `config/profiles.pl`, validated by `tests/phase1_core_tests.pl`, `tests/phase2_nim_tests.pl`, `tests/phase2_tic_tac_toe_tests.pl`, `tests/phase2_connect_four_tests.pl`, `tests/phase2_conformance_tests.pl`, `tests/phase3_arbiter_tests.pl`, `tests/phase3_explanation_tests.pl`, `tests/phase3_engine_integration_tests.pl`, `tests/phase3_conformance_tests.pl`, `tests/phase4_minimax_tests.pl`, `tests/phase4_alpha_beta_tests.pl`, `tests/phase4_search_control_tests.pl`, `tests/phase4_validation_tests.pl`, `tests/phase5_heuristic_framework_tests.pl`, `tests/phase5_feature_extraction_tests.pl`, and `tests/phase5_profiles_tests.pl`. The runnable demo is `examples/ai_demo.pl`.
+> This structure reflects the project's planned organization; files and their contents may evolve during development. Currently implemented modules are `src/game.pl`, `src/engine.pl`, `src/mesalog.pl`, `src/arbiter.pl`, `src/explanation.pl`, `src/ai.pl`, `src/ai_stats.pl`, `src/heuristics.pl`, `src/games/nim.pl`, `src/games/tic_tac_toe.pl`, and `src/games/connect_four.pl`, with named profiles in `config/profiles.pl`, validated by `tests/phase1_core_tests.pl`, `tests/phase2_nim_tests.pl`, `tests/phase2_tic_tac_toe_tests.pl`, `tests/phase2_connect_four_tests.pl`, `tests/phase2_conformance_tests.pl`, `tests/phase3_arbiter_tests.pl`, `tests/phase3_explanation_tests.pl`, `tests/phase3_engine_integration_tests.pl`, `tests/phase3_conformance_tests.pl`, `tests/phase4_minimax_tests.pl`, `tests/phase4_alpha_beta_tests.pl`, `tests/phase4_search_control_tests.pl`, `tests/phase4_validation_tests.pl`, `tests/phase5_heuristic_framework_tests.pl`, `tests/phase5_feature_extraction_tests.pl`, `tests/phase5_profiles_tests.pl`, `tests/phase5_ai_integration_tests.pl`, and `tests/phase5_validation_tests.pl`. The runnable demos are `examples/ai_demo.pl` and `examples/heuristics_demo.pl`.
 
 ## 🔌 Generic Game Interface
 
@@ -260,7 +264,74 @@ AI move sources are installed as clauses of the multifile `engine:choose_move/5`
    mesalog:explain_step(Match, Outcome, Explanation).
 ```
 
-Supported controller terms are `ai(minimax)`, `ai(alpha_beta)`, `ai(minimax, Depth)`, and `ai(alpha_beta, Depth)`. Selected moves still pass through the arbiter in `engine:step_match/3` and `mesalog:try_step/2`.
+Supported controller terms are `ai(minimax)`, `ai(alpha_beta)`, `ai(minimax, Depth)`, `ai(alpha_beta, Depth)`, `ai(minimax, Depth, Heuristic)`, and `ai(alpha_beta, Depth, Heuristic)`. Use `unlimited` as the depth for an unbounded heuristic search. Selected moves still pass through the arbiter in `engine:step_match/3` and `mesalog:try_step/2`.
+
+### 🧠 Heuristic-Aware Search and Per-Agent Controllers (Phase 5.4)
+
+`src/ai.pl` exposes heuristic variants of every search predicate. The extra argument accepts any term understood by `heuristics:evaluate/5`: `builtin(Name)`, `weighted(Pairs)`, or `profile(Name)`:
+
+```prolog
+?- heuristics:load_profiles,
+   State = ttt_state([[x,e,e],[e,o,e],[e,e,x]], x),
+   ai:choose_best_move_alpha_beta(tic_tac_toe, State, x, 2,
+                                  profile(balanced), Move, Score).
+Move = place(1,2),
+Score = -0.15555555555555556.
+
+?- ai:choose_best_move_alpha_beta(tic_tac_toe, State, x, 2,
+                                  profile(aggressive), Move, Score).
+Move = place(1,3),
+Score = 0.025.
+```
+
+The heuristic affects only cut-off evaluation. Terminal states are still scored from the real game result, and alpha-beta pruning is unchanged. The sentinel `none` selects the Phase 4 behavior (`ai:evaluation_hook/4` or neutral `0`), so existing callers keep working:
+
+| Phase 4 predicate | Heuristic variant |
+|---|---|
+| `ai:minimax/5` | `ai:minimax/6` |
+| `ai:alpha_beta/5` | `ai:alpha_beta/6` |
+| `ai:choose_best_move/6` | `ai:choose_best_move/7` |
+| `ai:choose_best_move_alpha_beta/6` | `ai:choose_best_move_alpha_beta/7` |
+| `ai:evaluate/4` | `ai:evaluate/5` |
+
+The configuration is validated once with `heuristics:heuristic_terms/3` before the tree is explored, so a bad feature, empty weight list, unknown builtin, or unknown profile fails immediately instead of deep inside a cut-off node. Each player can use a different configuration because the heuristic is part of the controller term:
+
+```prolog
+?- heuristics:load_profiles,
+   engine:init_match(nim,
+       [player1-ai(alpha_beta, 2, profile(nim_endgame)),
+        player2-ai(minimax, 2, profile(balanced))], Match),
+   engine:step_match(Match, Move, NextMatch).
+```
+
+### ✅ Phase 5 Validation and Demo (Phase 5.5)
+
+`tests/phase5_validation_tests.pl` closes the phase by checking shipped profiles on their intended games, score bounds, profile/weighted equivalence, known Nim and Tic-Tac-Toe results, and every configuration error path. `examples/heuristics_demo.pl` exercises the complete stack:
+
+```bash
+swipl -q -g "consult('examples/heuristics_demo.pl'), demo, halt."
+```
+
+```text
+Available heuristic profiles
+  [aggressive,balanced,default,nim_control,nim_endgame,solid,tactical]
+Heuristic evaluation on a Tic-Tac-Toe position
+  builtin(material) -> -0.1111111111111111
+  weighted([open_threats-4,pressure-2,mobility-1]) -> -0.1130952380952381
+  profile(balanced) -> -0.29444444444444445
+  profile(aggressive) -> -0.1125
+Alpha-beta depth 2 with different profiles
+  profile(balanced): place(1,2) (score -0.15555555555555556)
+  profile(solid): place(1,2) (score -0.2380952380952381)
+  profile(aggressive): place(1,3) (score 0.025)
+  profile(tactical): place(1,3) (score 0.02976190476190476)
+Nim match with per-agent heuristics
+  player1 plays remove(1,2)
+  ...
+  finished after 9 plies: win(player1)
+```
+
+The demo shows three things at once: evaluation is shared across builtins, weights, and profiles; different configurations can select different moves on the same position; and a match can run with an independent heuristic per agent.
 
 ### 📊 Search Comparison and Demo
 
@@ -542,8 +613,17 @@ swipl -q -g "consult('tests/phase5_feature_extraction_tests.pl'), run_tests, hal
 # Phase 5 profile and configuration tests
 swipl -q -g "consult('tests/phase5_profiles_tests.pl'), run_tests, halt."
 
+# Phase 5 heuristic search and per-agent controller tests
+swipl -q -g "consult('tests/phase5_ai_integration_tests.pl'), run_tests, halt."
+
+# Phase 5 end-to-end validation and demo tests
+swipl -q -g "consult('tests/phase5_validation_tests.pl'), run_tests, halt."
+
+# Heuristic profiles, search, and per-agent match demo
+swipl -q -g "consult('examples/heuristics_demo.pl'), demo, halt."
+
 # All current tests
-swipl -q -g "consult('tests/phase1_core_tests.pl'), consult('tests/phase2_nim_tests.pl'), consult('tests/phase2_tic_tac_toe_tests.pl'), consult('tests/phase2_connect_four_tests.pl'), consult('tests/phase2_conformance_tests.pl'), consult('tests/phase3_arbiter_tests.pl'), consult('tests/phase3_explanation_tests.pl'), consult('tests/phase3_engine_integration_tests.pl'), consult('tests/phase3_conformance_tests.pl'), consult('tests/phase4_minimax_tests.pl'), consult('tests/phase4_alpha_beta_tests.pl'), consult('tests/phase4_search_control_tests.pl'), consult('tests/phase4_validation_tests.pl'), consult('tests/phase5_heuristic_framework_tests.pl'), consult('tests/phase5_feature_extraction_tests.pl'), consult('tests/phase5_profiles_tests.pl'), (run_tests -> halt(0) ; halt(1))"
+swipl -q -g "consult('tests/phase1_core_tests.pl'), consult('tests/phase2_nim_tests.pl'), consult('tests/phase2_tic_tac_toe_tests.pl'), consult('tests/phase2_connect_four_tests.pl'), consult('tests/phase2_conformance_tests.pl'), consult('tests/phase3_arbiter_tests.pl'), consult('tests/phase3_explanation_tests.pl'), consult('tests/phase3_engine_integration_tests.pl'), consult('tests/phase3_conformance_tests.pl'), consult('tests/phase4_minimax_tests.pl'), consult('tests/phase4_alpha_beta_tests.pl'), consult('tests/phase4_search_control_tests.pl'), consult('tests/phase4_validation_tests.pl'), consult('tests/phase5_heuristic_framework_tests.pl'), consult('tests/phase5_feature_extraction_tests.pl'), consult('tests/phase5_profiles_tests.pl'), consult('tests/phase5_ai_integration_tests.pl'), consult('tests/phase5_validation_tests.pl'), (run_tests -> halt(0) ; halt(1))"
 ```
 
 ### ▶️ Start a Match
@@ -567,18 +647,22 @@ swipl -q -g "consult('tests/phase1_core_tests.pl'), consult('tests/phase2_nim_te
 ### ⚙️ Configure the AI and Heuristics
 
 ```prolog
-% Select a predefined heuristic
-?- configure_heuristic(ai1, builtin(positional)).
+% Inspect and compile a named profile
+?- heuristics:load_profiles,
+   heuristics:available_profiles(Profiles),
+   heuristics:heuristic_terms(tic_tac_toe, profile(balanced), Terms).
 
-% Define a custom weighted heuristic
-?- configure_heuristic(ai1,
-       weighted([(center, 3), (mobility, 1), (open_threats, 5)])).
+% Define a custom weighted heuristic and use it directly in search
+?- ai:choose_best_move_alpha_beta(tic_tac_toe, State, x, 3,
+       weighted([(center, 3), (mobility, 1), (open_threats, 5)]), Move, Score).
 
-% Adjust search parameters (illustrative example)
-?- configure_search(ai1, [algorithm(alphabeta), depth(4)]).
+% Give each agent its own profile through the controller term
+?- engine:init_match(nim,
+       [player1-ai(alpha_beta, 3, profile(nim_endgame)),
+        player2-ai(minimax, 2, profile(balanced))], Match).
 ```
 
-`configure_heuristic/2` and `configure_search/2` are planned names. The implemented Phase 5.1 API is `heuristics:evaluate/5`, `heuristics:heuristic_terms/3`, and `heuristics:available_features/2`; linking a configured heuristic to AI search is planned for a later subphase.
+The implemented Phase 5 API is `heuristics:evaluate/5`, `heuristics:heuristic_terms/3`, `heuristics:available_features/2`, `heuristics:load_profiles/0`, and the heuristic-aware search predicates in `src/ai.pl`. Persisting per-agent configurations in the dynamic database remains a future convenience; the controller term already carries the heuristic explicitly.
 
 ### 📈 Query History and Statistics
 
@@ -623,7 +707,9 @@ MesaLog has a **working implementation of the core engine, games, arbiter, expla
 - **Completed (Subphase 1 - Heuristic framework):** `src/heuristics.pl` defines the common evaluation API with `evaluate/5`, `heuristic_terms/3`, `available_features/2`, `builtin_heuristic/2`, `feature_value/5`, and `perspective_sign/3`. It supports `builtin(material)`, `builtin(positional)`, `builtin(mobility)`, and custom `weighted(...)` lists, validates configurations with `must_be/2` and explicit domain errors, and normalizes every score to `[-1, 1]` relative to a fixed perspective. Nim, Tic-Tac-Toe, and Connect Four contribute game-specific features through multifile `known_feature/2` and `feature_value/5` clauses; Nim declares `material` and `center` as neutral because its heaps are shared. Validated by `tests/phase5_heuristic_framework_tests.pl`.
 - **Completed (Subphase 2 - Feature extraction and evaluation):** extended game features with consistent perspective-relative normalization. Tic-Tac-Toe and Connect Four add `open_threats` (immediate winning-line difference divided by 8 and 69 lines respectively) and `pressure` (progress over open lines divided by `24` and `276`). Nim adds `endgame`, which recognizes the single-non-empty-heap immediate win for the player to move. Feature extraction reuses the existing `line/1`, `line4/1`, `line_marks/3`, and `game:features/3` helpers instead of duplicating board scans. Validated by `tests/phase5_feature_extraction_tests.pl`.
 - **Completed (Subphase 3 - Named profiles and configuration loading):** `src/heuristics.pl` adds the multifile `profile/2` hook plus `load_profiles/0`, `load_profile/1`, `available_profiles/1`, and `config_directory/1`. `config/profiles.pl` defines reusable `balanced`, `solid`, `default`, `aggressive`, `tactical`, `nim_control`, and `nim_endgame` profiles through `heuristics:profile/2`. Profiles compile through the same `heuristic_terms/3` path as builtins and weighted heuristics, may reference other profiles, are validated per game, and detect cycles with an explicit `domain_error(profile_cycle, Name)`. Validated by `tests/phase5_profiles_tests.pl`.
-- **Pending in Phase 5:** connecting heuristic selection to minimax/alpha-beta node evaluation and per-agent configurations, and final validation with demos.
+- **Completed (Subphase 4 - AI integration):** `src/ai.pl` adds heuristic variants `minimax/6`, `alpha_beta/6`, `choose_best_move/7`, `choose_best_move_alpha_beta/7`, and `evaluate/5`, with `none` preserving the Phase 4 fallback. Each heuristic is validated once before search and then threaded through every cut-off node, so terminal scoring and pruning behavior are unchanged. Engine controllers accept `ai(Algorithm, Depth, Heuristic)`, allowing each player to use a different builtin, weighted configuration, or named profile. Validated by `tests/phase5_ai_integration_tests.pl`.
+- **Completed (Subphase 5 - Validation and demos):** `tests/phase5_validation_tests.pl` checks all shipped profiles on their intended games, score bounds, profile/weighted search equivalence, known Nim and Tic-Tac-Toe results, and the full configuration error surface. `examples/heuristics_demo.pl` demonstrates profile discovery, uniform evaluation across builtins/weights/profiles, different profiles choosing different moves, and a complete match with one heuristic per agent.
+- **Pending in Phase 5:** none. Phase 5 is complete; Phase 6 adds the move DSL, match history, and statistics.
 
 The module structure, exact predicate signatures, and definitive commands/queries may be refined as development progresses.
 
