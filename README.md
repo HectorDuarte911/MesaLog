@@ -81,7 +81,7 @@ MesaLog is organized into layers/components with well-defined responsibilities:
    Facilitates the interpretation of validations, evaluations, and AI decisions (e.g., why a move was chosen or discarded).
 
 9. **Move language/DSL (`dsl`)**  
-   Defines a user-friendly syntax for expressing moves through operators declared with `op/3`.
+   Translates readable move phrases into internal move terms through operators declared with `op/3`. `src/dsl.pl` provides text and term parsing, reverse rendering, operator installation for caller modules, and an end-to-end `try_move/3` that routes the translated move through normal validation and engine execution.
 
 10. **History and statistics (`statistics`)**  
     Records match events and results and allows them to be queried through the dynamic database and aggregate queries.
@@ -131,10 +131,11 @@ mesalog/
     ├── phase5_feature_extraction_tests.pl # Phase 5 extended feature extraction
     ├── phase5_profiles_tests.pl # Phase 5 named profiles and configuration loading
     ├── phase5_ai_integration_tests.pl # Phase 5 heuristic search and per-agent controllers
-    └── phase5_validation_tests.pl # Phase 5 end-to-end validation and demo checks
+    ├── phase5_validation_tests.pl # Phase 5 end-to-end validation and demo checks
+    └── phase6_dsl_tests.pl           # Phase 6 move DSL parsing, translation, and engine integration
 ```
 
-> This structure reflects the project's planned organization; files and their contents may evolve during development. Currently implemented modules are `src/game.pl`, `src/engine.pl`, `src/mesalog.pl`, `src/arbiter.pl`, `src/explanation.pl`, `src/ai.pl`, `src/ai_stats.pl`, `src/heuristics.pl`, `src/games/nim.pl`, `src/games/tic_tac_toe.pl`, and `src/games/connect_four.pl`, with named profiles in `config/profiles.pl`, validated by `tests/phase1_core_tests.pl`, `tests/phase2_nim_tests.pl`, `tests/phase2_tic_tac_toe_tests.pl`, `tests/phase2_connect_four_tests.pl`, `tests/phase2_conformance_tests.pl`, `tests/phase3_arbiter_tests.pl`, `tests/phase3_explanation_tests.pl`, `tests/phase3_engine_integration_tests.pl`, `tests/phase3_conformance_tests.pl`, `tests/phase4_minimax_tests.pl`, `tests/phase4_alpha_beta_tests.pl`, `tests/phase4_search_control_tests.pl`, `tests/phase4_validation_tests.pl`, `tests/phase5_heuristic_framework_tests.pl`, `tests/phase5_feature_extraction_tests.pl`, `tests/phase5_profiles_tests.pl`, `tests/phase5_ai_integration_tests.pl`, and `tests/phase5_validation_tests.pl`. The runnable demos are `examples/ai_demo.pl` and `examples/heuristics_demo.pl`.
+> This structure reflects the project's planned organization; files and their contents may evolve during development. Currently implemented modules are `src/game.pl`, `src/engine.pl`, `src/mesalog.pl`, `src/arbiter.pl`, `src/explanation.pl`, `src/ai.pl`, `src/ai_stats.pl`, `src/heuristics.pl`, `src/dsl.pl`, `src/games/nim.pl`, `src/games/tic_tac_toe.pl`, and `src/games/connect_four.pl`, with named profiles in `config/profiles.pl`, validated by `tests/phase1_core_tests.pl`, `tests/phase2_nim_tests.pl`, `tests/phase2_tic_tac_toe_tests.pl`, `tests/phase2_connect_four_tests.pl`, `tests/phase2_conformance_tests.pl`, `tests/phase3_arbiter_tests.pl`, `tests/phase3_explanation_tests.pl`, `tests/phase3_engine_integration_tests.pl`, `tests/phase3_conformance_tests.pl`, `tests/phase4_minimax_tests.pl`, `tests/phase4_alpha_beta_tests.pl`, `tests/phase4_search_control_tests.pl`, `tests/phase4_validation_tests.pl`, `tests/phase5_heuristic_framework_tests.pl`, `tests/phase5_feature_extraction_tests.pl`, `tests/phase5_profiles_tests.pl`, `tests/phase5_ai_integration_tests.pl`, `tests/phase5_validation_tests.pl`, and `tests/phase6_dsl_tests.pl`. The runnable demos are `examples/ai_demo.pl` and `examples/heuristics_demo.pl`.
 
 ## 🔌 Generic Game Interface
 
@@ -619,11 +620,14 @@ swipl -q -g "consult('tests/phase5_ai_integration_tests.pl'), run_tests, halt."
 # Phase 5 end-to-end validation and demo tests
 swipl -q -g "consult('tests/phase5_validation_tests.pl'), run_tests, halt."
 
+# Phase 6 move DSL tests
+swipl -q -g "consult('tests/phase6_dsl_tests.pl'), run_tests, halt."
+
 # Heuristic profiles, search, and per-agent match demo
 swipl -q -g "consult('examples/heuristics_demo.pl'), demo, halt."
 
 # All current tests
-swipl -q -g "consult('tests/phase1_core_tests.pl'), consult('tests/phase2_nim_tests.pl'), consult('tests/phase2_tic_tac_toe_tests.pl'), consult('tests/phase2_connect_four_tests.pl'), consult('tests/phase2_conformance_tests.pl'), consult('tests/phase3_arbiter_tests.pl'), consult('tests/phase3_explanation_tests.pl'), consult('tests/phase3_engine_integration_tests.pl'), consult('tests/phase3_conformance_tests.pl'), consult('tests/phase4_minimax_tests.pl'), consult('tests/phase4_alpha_beta_tests.pl'), consult('tests/phase4_search_control_tests.pl'), consult('tests/phase4_validation_tests.pl'), consult('tests/phase5_heuristic_framework_tests.pl'), consult('tests/phase5_feature_extraction_tests.pl'), consult('tests/phase5_profiles_tests.pl'), consult('tests/phase5_ai_integration_tests.pl'), consult('tests/phase5_validation_tests.pl'), (run_tests -> halt(0) ; halt(1))"
+swipl -q -g "consult('tests/phase1_core_tests.pl'), consult('tests/phase2_nim_tests.pl'), consult('tests/phase2_tic_tac_toe_tests.pl'), consult('tests/phase2_connect_four_tests.pl'), consult('tests/phase2_conformance_tests.pl'), consult('tests/phase3_arbiter_tests.pl'), consult('tests/phase3_explanation_tests.pl'), consult('tests/phase3_engine_integration_tests.pl'), consult('tests/phase3_conformance_tests.pl'), consult('tests/phase4_minimax_tests.pl'), consult('tests/phase4_alpha_beta_tests.pl'), consult('tests/phase4_search_control_tests.pl'), consult('tests/phase4_validation_tests.pl'), consult('tests/phase5_heuristic_framework_tests.pl'), consult('tests/phase5_feature_extraction_tests.pl'), consult('tests/phase5_profiles_tests.pl'), consult('tests/phase5_ai_integration_tests.pl'), consult('tests/phase5_validation_tests.pl'), consult('tests/phase6_dsl_tests.pl'), (run_tests -> halt(0) ; halt(1))"
 ```
 
 ### ▶️ Start a Match
@@ -635,14 +639,39 @@ swipl -q -g "consult('tests/phase1_core_tests.pl'), consult('tests/phase2_nim_te
 ?- start_match(connect_four, human, human).
 ```
 
-### 🎮 Make a Move Using the DSL
+### 🎮 Parse and Apply Moves with the DSL
+
+The DSL is implemented in `src/dsl.pl`. It accepts atoms or strings, supports the canonical internal terms, and keeps legality checks in the normal arbiter/engine path.
 
 ```prolog
-% Illustrative examples
-?- play(place x at (1,1)).
-?- play(remove 3 from 2).
-?- play(drop piece in 4).
+% Read a readable phrase into the internal move term
+?- dsl:read_move('remove 2 from 1', nim, nim_state([3,4,5], player1), Move).
+Move = remove(1, 2).
+
+?- dsl:read_move("place x at (2,3)", tic_tac_toe,
+                 ttt_state([[e,e,e],[e,e,e],[e,e,e]], x), Move).
+Move = place(2, 3).
+
+?- dsl:read_move('drop piece in 4', connect_four, State, Move).
+Move = drop(4).
+
+% Canonical terms pass through unchanged
+?- dsl:parse_move(nim, State, remove(1, 2), Move).
+
+% Render an internal move back to DSL text
+?- dsl:move_text(tic_tac_toe, State, place(2, 3), Text).
+Text = 'place x at (2,3)'.
+
+% Install the operators in the current module for source-level phrases
+?- dsl:install_operators.
+
+% End-to-end: parse, validate through the arbiter, and apply the move
+?- engine:init_match(nim, [player1-first_legal, player2-first_legal], Match),
+   dsl:try_text(Match, 'remove 2 from 1', Outcome).
+Outcome = ok(NextMatch).
 ```
+
+Invalid phrases raise typed errors (`type_error(integer, ...)`, `domain_error(current_player(x), o)`, `domain_error(dsl_move(Game), Term)`, `syntax_error(...)`), while illegal but well-formed moves return the usual arbiter outcome (for example `error(invalid_amount(amount(99, 3)))`).
 
 ### ⚙️ Configure the AI and Heuristics
 
@@ -710,6 +739,10 @@ MesaLog has a **working implementation of the core engine, games, arbiter, expla
 - **Completed (Subphase 4 - AI integration):** `src/ai.pl` adds heuristic variants `minimax/6`, `alpha_beta/6`, `choose_best_move/7`, `choose_best_move_alpha_beta/7`, and `evaluate/5`, with `none` preserving the Phase 4 fallback. Each heuristic is validated once before search and then threaded through every cut-off node, so terminal scoring and pruning behavior are unchanged. Engine controllers accept `ai(Algorithm, Depth, Heuristic)`, allowing each player to use a different builtin, weighted configuration, or named profile. Validated by `tests/phase5_ai_integration_tests.pl`.
 - **Completed (Subphase 5 - Validation and demos):** `tests/phase5_validation_tests.pl` checks all shipped profiles on their intended games, score bounds, profile/weighted search equivalence, known Nim and Tic-Tac-Toe results, and the full configuration error surface. `examples/heuristics_demo.pl` demonstrates profile discovery, uniform evaluation across builtins/weights/profiles, different profiles choosing different moves, and a complete match with one heuristic per agent.
 - **Pending in Phase 5:** none. Phase 5 is complete; Phase 6 adds the move DSL, match history, and statistics.
+
+**Phase 6 (DSL, History, and Statistics) progress:**
+- **Completed (Subphase 1 - Move DSL):** `src/dsl.pl` declares readable operators with `op/3` and translates phrases such as `remove 2 from 1.`, `place x at (2,3).`, and `drop piece in 4.` into the internal `remove(Heap, Amount)`, `place(Row, Col)`, and `drop(Column)` terms. `read_move/4` accepts atoms or strings and parses with the DSL operator table, `parse_move/4` translates already parsed terms, `move_text/4` renders moves back to readable text, and `install_operators/0,1` copies the operators into caller modules. Tic-Tac-Toe validates that an explicit mark matches the player to move. Legality remains in the arbiter: `try_text/3` resolves the game/state from a match, parses the phrase, and routes the internal move through `mesalog:try_move/3`. Validated by `tests/phase6_dsl_tests.pl`.
+- **Pending in Phase 6:** match history recording, aggregate statistics queries, and their validation/demo.
 
 The module structure, exact predicate signatures, and definitive commands/queries may be refined as development progresses.
 
