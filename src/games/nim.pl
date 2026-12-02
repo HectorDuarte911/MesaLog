@@ -1,6 +1,7 @@
 ﻿:- module(nim, []).
 
 :- use_module('../game').
+:- use_module('../heuristics', []).
 
 % Nim game module for MesaLog (Phase 2, Subphase 1).
 %
@@ -37,7 +38,9 @@
     game:apply_move/4,
     game:terminal_state/3,
     game:display_state/2,
-    game:features/3.
+    game:features/3,
+    heuristics:known_feature/2,
+    heuristics:feature_value/5.
 
 %% Default Nim configuration
 
@@ -197,3 +200,49 @@ nim_sum([], 0).
 nim_sum([Heap|Rest], NimSum) :-
     nim_sum(Rest, RestNimSum),
     NimSum is Heap xor RestNimSum.
+
+% ---------------------------------------------------------------------------
+% Heuristic features (Phase 5, Subphase 1)
+% ---------------------------------------------------------------------------
+
+heuristics:known_feature(nim, material).
+heuristics:known_feature(nim, center).
+heuristics:known_feature(nim, mobility).
+heuristics:known_feature(nim, threats).
+heuristics:known_feature(nim, endgame).
+
+% Nim heaps are shared, so there is no player-owned material or board position.
+% These features are declared as neutral to keep every built-in selectable.
+heuristics:feature_value(nim, _State, _Perspective, material, 0).
+heuristics:feature_value(nim, _State, _Perspective, center, 0).
+
+% mobility: share of non-empty heaps, favorable to the player to move.
+heuristics:feature_value(nim, State, Perspective, mobility, Value) :-
+    game:features(nim, State, Features),
+    Heaps = Features.heaps,
+    length(Heaps, HeapCount),
+    (   HeapCount =:= 0
+    ->  Ratio = 0
+    ;   Ratio is Features.non_empty_heaps / HeapCount
+    ),
+    heuristics:perspective_sign(Features.current_player, Perspective, Sign),
+    Value is Sign * Ratio.
+
+% threats: a zero Nim-sum favors the player who did NOT create it.
+heuristics:feature_value(nim, State, Perspective, threats, Value) :-
+    game:features(nim, State, Features),
+    heuristics:perspective_sign(Features.current_player, Perspective, Sign),
+    (   Features.nim_sum =:= 0
+    ->  Value is -Sign
+    ;   Value = 0
+    ).
+
+% endgame: with exactly one non-empty heap the player to move takes everything
+% and wins immediately, so the value follows the side that owns the turn.
+heuristics:feature_value(nim, State, Perspective, endgame, Value) :-
+    game:features(nim, State, Features),
+    heuristics:perspective_sign(Features.current_player, Perspective, Sign),
+    (   Features.non_empty_heaps =:= 1
+    ->  Value = Sign
+    ;   Value = 0
+    ).

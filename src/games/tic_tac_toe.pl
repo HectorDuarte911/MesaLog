@@ -1,6 +1,8 @@
 ﻿:- module(tic_tac_toe, []).
 
 :- use_module('../game').
+:- use_module('../heuristics', []).
+:- use_module(library(lists)).
 
 % Tic-Tac-Toe game module for MesaLog (Phase 2, Subphase 2).
 %
@@ -36,7 +38,9 @@
     game:apply_move/4,
     game:terminal_state/3,
     game:display_state/2,
-    game:features/3.
+    game:features/3,
+    heuristics:known_feature/2,
+    heuristics:feature_value/5.
 
 %% Default Tic-Tac-Toe configuration
 
@@ -254,3 +258,104 @@ line_has_mark(Board, Line, Mark) :-
 % Returns the mark in the center cell (2,2).
 center_mark(Board, Mark) :-
     board_cell(Board, 2, 2, Mark).
+
+% ---------------------------------------------------------------------------
+% Heuristic features (Phase 5, Subphase 1)
+% ---------------------------------------------------------------------------
+
+heuristics:known_feature(tic_tac_toe, material).
+heuristics:known_feature(tic_tac_toe, center).
+heuristics:known_feature(tic_tac_toe, mobility).
+heuristics:known_feature(tic_tac_toe, open_threats).
+heuristics:known_feature(tic_tac_toe, pressure).
+
+% material: mark difference normalized by the 9 board cells.
+heuristics:feature_value(tic_tac_toe, State, Perspective, material, Value) :-
+    game:features(tic_tac_toe, State, Features),
+    heuristic_own_counts(Perspective, Features, Own, Opponent),
+    Value is (Own - Opponent) / 9.
+
+% center: owning the center cell is favorable for Perspective.
+heuristics:feature_value(tic_tac_toe, State, Perspective, center, Value) :-
+    game:features(tic_tac_toe, State, Features),
+    Mark = Features.center_mark,
+    (   Mark == Perspective
+    ->  Value = 1
+    ;   Mark == e
+    ->  Value = 0
+    ;   Value = -1
+    ).
+
+% mobility: difference in completable lines, normalized by the 8 lines.
+heuristics:feature_value(tic_tac_toe, State, Perspective, mobility, Value) :-
+    game:features(tic_tac_toe, State, Features),
+    heuristics:perspective_sign(Features.current_player, Perspective, Sign),
+    Current = Features.current_player_potential_lines,
+    Opponent = Features.opponent_potential_lines,
+    (   Sign =:= 1
+    ->  Own = Current, Rival = Opponent
+    ;   Own = Opponent, Rival = Current
+    ),
+    Value is (Own - Rival) / 8.
+
+heuristic_own_counts(x, Features, Own, Opponent) :-
+    Own = Features.x_count,
+    Opponent = Features.o_count.
+heuristic_own_counts(o, Features, Own, Opponent) :-
+    Own = Features.o_count,
+    Opponent = Features.x_count.
+
+% ---------------------------------------------------------------------------
+% Extended feature extraction (Phase 5, Subphase 2)
+% ---------------------------------------------------------------------------
+
+% open_threats: immediate winning lines (two marks and one empty), normalized
+% by the eight winning lines.
+heuristics:feature_value(tic_tac_toe, State, Perspective, open_threats, Value) :-
+    game:features(tic_tac_toe, State, Features),
+    Board = Features.board,
+    other_player(Perspective, Opponent),
+    threat_line_count(Board, Perspective, OwnThreats),
+    threat_line_count(Board, Opponent, OpponentThreats),
+    Value is (OwnThreats - OpponentThreats) / 8.
+
+% pressure: progress accumulated over lines that are still open for the player.
+% A line contributes one point per own mark, so the maximum is 8 * 3 = 24.
+heuristics:feature_value(tic_tac_toe, State, Perspective, pressure, Value) :-
+    game:features(tic_tac_toe, State, Features),
+    Board = Features.board,
+    other_player(Perspective, Opponent),
+    line_pressure(Board, Perspective, OwnPressure),
+    line_pressure(Board, Opponent, OpponentPressure),
+    Value is (OwnPressure - OpponentPressure) / 24.
+
+% threat_line_count(+Board, +Player, -Count)
+% Counts lines with exactly two Player marks and one empty cell.
+threat_line_count(Board, Player, Count) :-
+    findall(Line,
+            (   line(Line),
+                line_marks(Board, Line, Marks),
+                mark_occurrences(Marks, Player, 2),
+                mark_occurrences(Marks, e, 1)
+            ),
+            Lines),
+    length(Lines, Count).
+
+% line_pressure(+Board, +Player, -Total)
+% Sums Player marks over lines without opponent marks.
+line_pressure(Board, Player, Total) :-
+    other_player(Player, Opponent),
+    findall(OwnCount,
+            (   line(Line),
+                line_marks(Board, Line, Marks),
+                \+ member(Opponent, Marks),
+                mark_occurrences(Marks, Player, OwnCount)
+            ),
+            Counts),
+    sum_list(Counts, Total).
+
+% mark_occurrences(+Marks, +Mark, -Count)
+% Counts exact occurrences of Mark in a line.
+mark_occurrences(Marks, Mark, Count) :-
+    findall(1, (member(Cell, Marks), Cell == Mark), Ones),
+    length(Ones, Count).
