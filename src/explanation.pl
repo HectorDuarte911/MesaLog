@@ -36,10 +36,18 @@ explain_move(Game, State, Move, Verdict, explanation{
 }) :-
     arbiter:check_move(Game, State, Move, Verdict),
     verdict_reason(Verdict, Reason),
-    arbiter:reason_message(Reason, Message).
+    verdict_message(Verdict, Reason, Message).
 
 verdict_reason(valid, accepted).
 verdict_reason(invalid(Reason), Reason).
+
+% verdict_message(+Verdict, +Reason, -Message)
+% A valid move has no rejection reason, so it gets an acceptance message instead
+% of being routed through arbiter:reason_message/2.
+verdict_message(valid, accepted, 'The move is legal in the current state.') :-
+    !.
+verdict_message(invalid(_), Reason, Message) :-
+    arbiter:reason_message(Reason, Message).
 
 %% explain_status(+Game, +State, -Status, -Explanation)
 % Explains whether the current state is terminal or ongoing.

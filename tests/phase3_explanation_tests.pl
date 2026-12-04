@@ -30,7 +30,8 @@ explanation:explain_evaluation(test_game, state(Value), context(depth(D)), Score
     depth: D,
     message: 'Mock evaluation explanation.'
 }) :-
-    Score is Value * D.
+    Score is Value * D,
+    !.
 
 explanation:explain_selected_move(test_game, state(Value), context(depth(D)), move(best), Score, explanation{
     game: test_game,
@@ -40,7 +41,8 @@ explanation:explain_selected_move(test_game, state(Value), context(depth(D)), mo
     depth: D,
     message: 'Mock selected-move explanation.'
 }) :-
-    Score is Value + D.
+    Score is Value + D,
+    !.
 
 :- begin_tests(phase3_explanation).
 

@@ -18,6 +18,7 @@
 :- use_module(game).
 :- use_module(engine, []).
 :- use_module(heuristics, []).
+:- use_module(explanation, []).
 :- use_module(library(lists)).
 :- use_module(library(error)).
 
@@ -75,6 +76,12 @@
 
 % Engine move-source hook, extended with AI controllers.
 :- multifile engine:choose_move/5.
+
+% Explanation hooks (declared in explanation.pl) extended with AI clauses.
+% AI explanations only answer contexts that explicitly ask for an AI evaluation
+% or search, so they never interfere with other explanation components.
+:- multifile explanation:explain_evaluation/5.
+:- multifile explanation:explain_selected_move/6.
 
 % ---------------------------------------------------------------------------
 % Depth control and cut-off evaluation
@@ -440,3 +447,104 @@ engine:choose_move(ai(alpha_beta, Depth, Heuristic), Game, State, Player,
                    Move) :-
     choose_best_move_alpha_beta(Game, State, Player, Depth, Heuristic, Move,
                                 _).
+
+% ---------------------------------------------------------------------------
+% Explanation integration (Phase 7, Subphase 1)
+%
+% Phase 3 declared explain_evaluation/5 and explain_selected_move/6 as
+% multifile hooks but left them without AI clauses. These clauses complete the
+% hook and make AI decisions traceable through the same explanation surface
+% used for validation and outcomes.
+%
+% Public contexts:
+% - ai_evaluation(Perspective, Depth, Heuristic)
+%   Explains and computes a cut-off evaluation score.
+% - ai_search(Algorithm, Perspective, Depth, Heuristic)
+%   Explains and computes a full move-selection result.
+%
+% The clauses deliberately match only those context terms. A generic context
+% such as context(depth(4)) still belongs to whichever component defines it,
+% so other explanation extensions remain independent.
+% ---------------------------------------------------------------------------
+
+%% explanation:explain_evaluation(+Game, +State, +EvalContext, -Score,
+%%                               -Explanation)
+% Computes the heuristic evaluation that the search would use at a cut-off node
+% and describes it. Heuristic none selects the Phase 4 fallback exactly as in
+% evaluate/5.
+explanation:explain_evaluation(Game, State,
+        ai_evaluation(Perspective, Depth, Heuristic), Score,
+        explanation{
+            game: Game,
+            kind: evaluation,
+            perspective: Perspective,
+            depth: Depth,
+            heuristic: Heuristic,
+            score: Score,
+            reason: evaluated(Perspective, Heuristic),
+            message: Message
+        }) :-
+    must_be(atom, Game),
+    check_depth(Depth),
+    check_heuristic(Game, Heuristic),
+    evaluate(Game, State, Perspective, Heuristic, Score),
+    heuristic_label(Heuristic, Label),
+    format(atom(Message),
+           'Evaluation for ~w at depth ~w with ~w is ~w.',
+           [Perspective, Depth, Label, Score]).
+
+%% explanation:explain_selected_move(+Game, +State, +SearchContext, -Move,
+%%                                   -Score, -Explanation)
+% Runs the requested algorithm on the position and describes the selected move
+% together with the search context that produced it.
+explanation:explain_selected_move(Game, State,
+        ai_search(Algorithm, Perspective, Depth, Heuristic), Move, Score,
+        explanation{
+            game: Game,
+            kind: selected_move,
+            algorithm: Algorithm,
+            perspective: Perspective,
+            depth: Depth,
+            heuristic: Heuristic,
+            move: Move,
+            score: Score,
+            reason: selected(Algorithm, Move),
+            message: Message
+        }) :-
+    must_be(oneof([minimax, alpha_beta]), Algorithm),
+    must_be(atom, Game),
+    check_depth(Depth),
+    check_heuristic(Game, Heuristic),
+    choose_with_algorithm(Algorithm, Game, State, Perspective, Depth,
+                          Heuristic, Move, Score),
+    heuristic_label(Heuristic, Label),
+    format(atom(Message),
+           '~w selected ~w for ~w at depth ~w with ~w (score ~w).',
+           [Algorithm, Move, Perspective, Depth, Label, Score]).
+
+% choose_with_algorithm(+Algorithm, +Game, +State, +Perspective, +Depth,
+%                       +Heuristic, -Move, -Score)
+% Dispatches to the same public selectors used by the engine controllers, so
+% explanations cannot drift from the moves the engine would actually play.
+choose_with_algorithm(minimax, Game, State, Perspective, Depth, Heuristic,
+                      Move, Score) :-
+    choose_best_move(Game, State, Perspective, Depth, Heuristic, Move, Score).
+choose_with_algorithm(alpha_beta, Game, State, Perspective, Depth, Heuristic,
+                      Move, Score) :-
+    choose_best_move_alpha_beta(Game, State, Perspective, Depth, Heuristic,
+                                Move, Score).
+
+% heuristic_label(+Heuristic, -Label)
+% Short human-readable name used in explanation messages.
+heuristic_label(none, 'no heuristic') :-
+    !.
+heuristic_label(builtin(Name), Label) :-
+    !,
+    format(atom(Label), 'builtin(~w)', [Name]).
+heuristic_label(weighted(_Weights), 'a weighted heuristic') :-
+    !.
+heuristic_label(profile(Name), Label) :-
+    !,
+    format(atom(Label), 'profile(~w)', [Name]).
+heuristic_label(Other, Label) :-
+    format(atom(Label), '~w', [Other]).
