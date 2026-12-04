@@ -24,7 +24,8 @@
 % - human: reads moves from user_input, for real interactive play.
 % - human(Stream): reads moves from Stream, for scripted demos and tests.
 %
-% Input lines are DSL phrases without the trailing period, for example:
+% Input lines are DSL phrases; an optional trailing period is accepted. Leading
+% and trailing whitespace is ignored and blank lines simply prompt again.
 %   remove 2 from 1
 %   place x at (2,3)
 %   drop piece in 4
@@ -54,9 +55,21 @@ human_move(Game, State, Stream, Move) :-
     read_line_to_string(Stream, Line),
     (   Line == end_of_file
     ->  throw(error(end_of_file, human_move(Game, State)))
-    ;   parse_and_validate(Line, Game, State, Move)
+    ;   normalize_line(Line, Text),
+        (   Text == ''
+        ->  format('Please enter a move.~n', []),
+            fail
+        ;   parse_and_validate(Text, Game, State, Move)
+        )
     ),
     !.
+
+% normalize_line(+Line, -Text)
+% Trims leading/trailing whitespace and collapses internal runs of spaces, so
+% indented input and accidental blank lines behave like plain DSL phrases.
+normalize_line(Line, Text) :-
+    split_string(Line, " \t\r\n", " \t\r\n", Parts),
+    atomic_list_concat(Parts, ' ', Text).
 
 % prompt_for_move(+Game, +State)
 % Shows whose turn it is before reading the next line. The prompt is written to

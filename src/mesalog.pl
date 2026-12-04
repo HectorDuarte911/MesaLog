@@ -87,8 +87,9 @@ game_module_path(Game, Path) :-
 
 % reject_move(+Game, +State, +Move, -Reason)
 % Multifile validation hook. Succeeds with Reason when a validation component
-% rejects Move in State for Game. No default clauses are provided here;
-% components such as the arbiter may add clauses in later phases.
+% rejects Move in State for Game. validate_move/4 gives this hook precedence
+% over the arbiter, so external validators can add stricter rules without
+% changing the engine. src/arbiter.pl provides the standard rule layer.
 
 % validate_move(+Game, +State, +Move, -Validation)
 % Validates Move in State for Game and returns ok or error(Reason).

@@ -5,6 +5,7 @@
     match_controllers/2,
     match_status/2,
     current_player_turn/2,
+    display_match/1,
     select_controller/3,
     step_match/3,
     choose_move/5
@@ -32,8 +33,8 @@
 % - Built-in controllers provided here:
 %   - first_legal: selects the first move returned by game:legal_moves/3.
 %   - fixed(Move): selects the given Move term.
-% - choose_move/5 is multifile so additional move sources (e.g. human input,
-%   AI search) can be added by other modules in later phases.
+% - choose_move/5 is multifile so additional move sources (e.g. human input in
+%   src/human.pl, AI search in src/ai.pl) are added by their own modules.
 
 :- multifile choose_move/5.
 
@@ -68,6 +69,21 @@ match_status(match(Game, State, _Controllers), ongoing(Player)) :-
 % True when Player is the player to move in a non-terminal Match.
 current_player_turn(Match, Player) :-
     match_status(Match, ongoing(Player)).
+
+% display_match(+Match)
+% Prints a user-facing view of Match: the game state plus either the terminal
+% result or the player to move. Rendering the board stays delegated to
+% game:display_state/2, so each game keeps control of its own representation.
+display_match(match(Game, State, _Controllers)) :-
+    must_be(atom, Game),
+    format('~n', []),
+    game:display_state(Game, State),
+    (   game:terminal_state(Game, State, Result)
+    ->  format('  Status: finished (~w)~n', [Result])
+    ;   game:current_player(Game, State, Player)
+    ->  format('  Status: ongoing, ~w to move~n', [Player])
+    ;   format('  Status: unknown~n', [])
+    ).
 
 % step_match(+Match, -Move, -NextMatch)
 % Advances a non-terminal Match by one move selected for the current player.

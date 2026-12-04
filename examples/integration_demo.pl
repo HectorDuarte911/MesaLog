@@ -3,6 +3,7 @@
     demo_human_vs_ai/0,
     demo_ai_vs_ai/0,
     demo_heuristic_comparison/0,
+    demo_display/0,
     demo_statistics/0,
     demo_clear/0
 ]).
@@ -27,6 +28,7 @@
 %   is recorded in the statistics layer;
 % - different heuristics: the same position is explained for several profiles,
 %   showing that AI selection is configurable and traceable;
+% - match display: the shared display shows the board plus turn or result;
 % - history/statistics: move history, outcomes, and per-controller summaries;
 % - clearing: every report resets when the history is removed.
 %
@@ -39,6 +41,7 @@ demo :-
     demo_human_vs_ai,
     demo_ai_vs_ai,
     demo_heuristic_comparison,
+    demo_display,
     demo_statistics,
     demo_clear.
 
@@ -85,6 +88,18 @@ demo_heuristic_comparison :-
         mesalog:explanation_message(Explanation, Message),
         format('  ~w~n', [Message])
     )).
+
+demo_display :-
+    format('~nShared match display~n', []),
+    format('  Ongoing Connect Four match after one move~n', []),
+    engine:init_match(connect_four,
+                      [red-first_legal, yellow-first_legal], Start),
+    engine:step_match(Start, _Move, Next),
+    engine:display_match(Next),
+    format('  Finished Tic-Tac-Toe position~n', []),
+    Finished = match(tic_tac_toe,
+                     ttt_state([[x,x,x],[o,o,e],[e,e,e]], o), []),
+    engine:display_match(Finished).
 
 demo_statistics :-
     format('~nHistory and statistics for the recorded AI match~n', []),

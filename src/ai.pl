@@ -70,8 +70,8 @@
 %   Player-Controller pair can therefore use a different heuristic.
 
 
-% Evaluation hook for non-terminal cut-off nodes. Components such as the
-% heuristic system can add clauses as ai:evaluation_hook/4 in later phases.
+% Evaluation hook for non-terminal cut-off nodes. Evaluation components such as
+% the heuristic system override it through ai:evaluation_hook/4.
 :- multifile evaluation_hook/4.
 
 % Engine move-source hook, extended with AI controllers.

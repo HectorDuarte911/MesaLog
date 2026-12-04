@@ -43,6 +43,36 @@ Thanks to this separation, the same engine can run different games as long as th
 - **History and statistics**: storage and querying of matches, results, and metrics.
 - **Declarative design**: the state is represented as an immutable term transformed through predicates (without destructive mutation of the board).
 
+## 🚀 Quick Start
+
+The fastest way to see the complete system in action is the integration demo. It plays human vs AI and AI vs AI matches, compares heuristic profiles, prints boards with `engine:display_match/1`, records a match, and queries the statistics:
+
+```bash
+swipl -q -g "consult('examples/integration_demo.pl'), demo, halt."
+```
+
+The other runnable demos focus on one area each:
+
+```bash
+swipl -q -g "consult('examples/ai_demo.pl'), demo, halt."
+swipl -q -g "consult('examples/heuristics_demo.pl'), demo, halt."
+swipl -q -g "consult('examples/statistics_demo.pl'), demo, halt."
+```
+
+To play from the SWI-Prolog toplevel, load the integration, human, and AI modules, then create a match:
+
+```prolog
+?- use_module(src/mesalog), use_module(src/human),
+   use_module(src/ai), use_module(src/games/tic_tac_toe).
+?- heuristics:load_profiles,
+   engine:init_match(tic_tac_toe,
+       [x-human, o-ai(alpha_beta, 2, profile(balanced))], Match),
+   engine:display_match(Match),
+   mesalog:try_step(Match, Outcome).
+```
+
+Type DSL moves such as `place x at (2,2)` at the prompt. The complete automated suite is described in [Run Validation Tests](#-run-validation-tests).
+
 ## ♟️ Included Games
 
 | Game | Brief description | State type | End condition |
@@ -64,7 +94,7 @@ MesaLog is organized into layers/components with well-defined responsibilities:
    Implement the rules and particularities of Nim, Tic-Tac-Toe, and Connect Four according to the common interface.
 
 3. **Match engine (`engine`)**  
-   Orchestrates the flow of a match: initialization, move selection, move application, turn alternation, and end detection. The implementation in `src/engine.pl` provides match initialization, status inspection, controller lookup, single-step transitions, and a pluggable move-selection hook (`choose_move/5`) for controller-based move sources. Since Phase 3, each controller-selected move is routed through `arbiter:check_move/4` before a transition is produced.
+   Orchestrates the flow of a match: initialization, move selection, move application, turn alternation, and end detection. The implementation in `src/engine.pl` provides match initialization, status inspection, controller lookup, single-step transitions, a pluggable move-selection hook (`choose_move/5`) for controller-based move sources, and `display_match/1` for a user-facing board/turn/result view. Since Phase 3, each controller-selected move is routed through `arbiter:check_move/4` before a transition is produced.
 
 4. **Module integration (`mesalog`)**  
    Composes core modules, provides game module loading, and defines the error/invalid-move handling flow between the engine and validation components. The implementation in `src/mesalog.pl` loads core modules, resolves/loads game modules from `src/games/`, exposes a multifile `reject_move/4` validation hook, and provides structured outcomes through `validate_move/4`, `try_move/3`, and `try_step/2`. It also surfaces user-readable explanations through `explain_step/3`, `explain_outcome/2`, `outcome_message/2`, `print_outcome/1`, `explain_evaluation/5`, and `explain_selected_move/6`.
@@ -90,7 +120,7 @@ MesaLog is organized into layers/components with well-defined responsibilities:
 11. **Human move source (`human`)**  
     Installs `human` and `human(Stream)` controllers as `engine:choose_move/5` clauses. `src/human.pl` reads DSL text, validates it through `mesalog:validate_move/4`, and reprompts after parse or legality errors, closing the interactive text → arbiter → engine loop without bypassing validation.
 
-## 🗂️ Repository Structure (Proposed)
+## 🗂️ Repository Structure
 
 ```text
 mesalog/
@@ -144,10 +174,11 @@ mesalog/
     ├── phase6_statistics_query_tests.pl # Phase 6 aggregate statistics queries
     ├── phase6_validation_tests.pl    # Phase 6 end-to-end DSL/history/statistics validation
     ├── phase7_integration_tests.pl   # Phase 7 cross-module integration checks
-    └── phase7_validation_tests.pl    # Phase 7 representative scenarios and demo checks
+    ├── phase7_validation_tests.pl    # Phase 7 representative scenarios and demo checks
+    └── phase7_polish_tests.pl        # Phase 7 display and human-input polish checks
 ```
 
-> This structure reflects the project's planned organization; files and their contents may evolve during development. Currently implemented modules are `src/game.pl`, `src/engine.pl`, `src/mesalog.pl`, `src/arbiter.pl`, `src/explanation.pl`, `src/ai.pl`, `src/ai_stats.pl`, `src/heuristics.pl`, `src/dsl.pl`, `src/statistics.pl`, `src/human.pl`, `src/games/nim.pl`, `src/games/tic_tac_toe.pl`, and `src/games/connect_four.pl`, with named profiles in `config/profiles.pl`, validated by `tests/phase1_core_tests.pl`, `tests/phase2_nim_tests.pl`, `tests/phase2_tic_tac_toe_tests.pl`, `tests/phase2_connect_four_tests.pl`, `tests/phase2_conformance_tests.pl`, `tests/phase3_arbiter_tests.pl`, `tests/phase3_explanation_tests.pl`, `tests/phase3_engine_integration_tests.pl`, `tests/phase3_conformance_tests.pl`, `tests/phase4_minimax_tests.pl`, `tests/phase4_alpha_beta_tests.pl`, `tests/phase4_search_control_tests.pl`, `tests/phase4_validation_tests.pl`, `tests/phase5_heuristic_framework_tests.pl`, `tests/phase5_feature_extraction_tests.pl`, `tests/phase5_profiles_tests.pl`, `tests/phase5_ai_integration_tests.pl`, `tests/phase5_validation_tests.pl`, `tests/phase6_dsl_tests.pl`, `tests/phase6_statistics_tests.pl`, `tests/phase6_statistics_query_tests.pl`, `tests/phase6_validation_tests.pl`, `tests/phase7_integration_tests.pl`, and `tests/phase7_validation_tests.pl`. The runnable demos are `examples/ai_demo.pl`, `examples/heuristics_demo.pl`, `examples/statistics_demo.pl`, and `examples/integration_demo.pl`.
+> This structure reflects the implemented project. Modules are `src/game.pl`, `src/engine.pl`, `src/mesalog.pl`, `src/arbiter.pl`, `src/explanation.pl`, `src/ai.pl`, `src/ai_stats.pl`, `src/heuristics.pl`, `src/dsl.pl`, `src/statistics.pl`, `src/human.pl`, `src/games/nim.pl`, `src/games/tic_tac_toe.pl`, and `src/games/connect_four.pl`, with named profiles in `config/profiles.pl`, validated by `tests/phase1_core_tests.pl`, `tests/phase2_nim_tests.pl`, `tests/phase2_tic_tac_toe_tests.pl`, `tests/phase2_connect_four_tests.pl`, `tests/phase2_conformance_tests.pl`, `tests/phase3_arbiter_tests.pl`, `tests/phase3_explanation_tests.pl`, `tests/phase3_engine_integration_tests.pl`, `tests/phase3_conformance_tests.pl`, `tests/phase4_minimax_tests.pl`, `tests/phase4_alpha_beta_tests.pl`, `tests/phase4_search_control_tests.pl`, `tests/phase4_validation_tests.pl`, `tests/phase5_heuristic_framework_tests.pl`, `tests/phase5_feature_extraction_tests.pl`, `tests/phase5_profiles_tests.pl`, `tests/phase5_ai_integration_tests.pl`, `tests/phase5_validation_tests.pl`, `tests/phase6_dsl_tests.pl`, `tests/phase6_statistics_tests.pl`, `tests/phase6_statistics_query_tests.pl`, `tests/phase6_validation_tests.pl`, `tests/phase7_integration_tests.pl`, `tests/phase7_validation_tests.pl`, and `tests/phase7_polish_tests.pl`. The runnable demos are `examples/ai_demo.pl`, `examples/heuristics_demo.pl`, `examples/statistics_demo.pl`, and `examples/integration_demo.pl`.
 
 ## 🔌 Generic Game Interface
 
@@ -178,13 +209,13 @@ MesaLog includes an AI component for adversarial games based on:
 - **Minimax**: exploration of the game tree alternating maximization and minimization levels.
 - **Alpha-beta pruning**: an optimization that avoids exploring branches that cannot influence the final decision, while preserving the same result as minimax.
 
-### ⚙️ Planned Configuration
+### ⚙️ Configuration
 
-- Selection of the **maximum search depth**.
-- Choice of the **heuristic function** (predefined or custom).
+- Selection of the **maximum search depth** (a ply budget or `unlimited`).
+- Choice of the **heuristic function** (predefined, weighted, or named profile).
 - Evaluation of non-terminal states using heuristics when the depth limit is reached.
 
-The goal is for the same search algorithm to operate over different games, as long as they provide the information required by the generic interface (moves, transition, and evaluation/terminality).
+The same search algorithm operates over different games, as long as they provide the information required by the generic interface (moves, transition, and evaluation/terminality).
 
 ## 🎛️ Configurable Heuristic System
 
@@ -192,7 +223,7 @@ A central requirement of MesaLog is that the evaluation used by the AI is not ri
 
 ### 1. 📋 Predefined Heuristics
 
-The system plans to provide a catalog of named heuristics that can be selected directly, for example:
+The system provides a catalog of named heuristics that can be selected directly, for example:
 
 ```prolog
 builtin(material).
@@ -200,29 +231,29 @@ builtin(positional).
 builtin(mobility).
 ```
 
-*(The specific names will depend on each game and the final implementation.)*
+`builtin(material)`, `builtin(positional)`, and `builtin(mobility)` work with every game; each game supplies the underlying feature values described below.
 
 ### 2. ⚖️ Custom Weighted Heuristics
 
-The user will be able to define a heuristic as a linear combination of features with weights:
+The user can define a heuristic as a linear combination of features with weights:
 
 ```prolog
-weighted([
-    (center, 3),
-    (mobility, 1),
-    (open_threats, 5)
-]).
+?- heuristics:evaluate(
+       weighted([center-3, mobility-1, open_threats-5]),
+       tic_tac_toe, State, x, Score).
 ```
 
 Where each pair `(Feature, Weight)` indicates the relative importance of an evaluable feature in the current state.
 
-### 3. 🏷️ Profiles/Configurations (Optional)
+### 3. 🏷️ Profiles/Configurations
 
-Configurations may be reused through named profiles, for example:
+Configurations are reused through named profiles in `config/profiles.pl`:
 
 ```prolog
-profile(aggressive, weighted([(open_threats, 5), (center, 2)])).
-profile(defensive, weighted([(blocks, 5), (material, 2)])).
+heuristics:profile(aggressive,
+                   weighted([open_threats-6, pressure-3, mobility-1])).
+heuristics:profile(nim_endgame,
+                   weighted([endgame-5, threats-2, mobility-1])).
 ```
 
 ### 🔗 Integration with Search
@@ -500,7 +531,7 @@ AI decisions use the same explanation surface through namespaced contexts: `ai_e
 
 To improve readability and interaction, MesaLog includes a **domain-specific language (DSL)** for expressing moves through operators defined with `op/3`.
 
-Illustrative examples (subject to the project's final syntax):
+Examples:
 
 ```prolog
 % Nim: remove 2 elements from heap 1
@@ -513,7 +544,7 @@ place x at (2,3).
 drop piece in 4.
 ```
 
-The DSL decouples how the user expresses a move from its internal representation, maintaining a more natural interface without losing precision.
+The DSL decouples how the user expresses a move from its internal representation, maintaining a natural interface without losing precision. `src/human.pl` uses it for interactive play, and `dsl:try_text/3` runs the full parse → validate → apply pipeline.
 
 ## 📊 Match History and Statistics
 
@@ -570,18 +601,9 @@ swipl --version
 
 On Windows, if the command is not recognized, it can be run directly from the installation path (for example, `C:\Program Files\swipl\bin\swipl.exe`) or that folder can be added to the `PATH`.
 
-## 🚀 Intended Usage
-
-> **Note:** The usage interface may vary depending on the final implementation. The following examples are illustrative of the planned design.
+## 🚀 Usage
 
 ### 📥 Load the System
-
-```prolog
-% Illustrative example
-?- [src/engine].
-```
-
-**Current (implemented):**
 
 ```prolog
 % Load core modules (contract, engine, integration)
@@ -589,6 +611,9 @@ On Windows, if the command is not recognized, it can be run directly from the in
 
 % Load the interactive human move source when needed
 ?- use_module(src/human).
+
+% Load AI move sources (this also loads the heuristics module)
+?- use_module(src/ai).
 
 % Or load modules individually
 ?- [src/game, src/engine, src/mesalog].
@@ -669,6 +694,9 @@ swipl -q -g "consult('tests/phase7_integration_tests.pl'), run_tests, halt."
 # Phase 7 representative scenarios and demo tests
 swipl -q -g "consult('tests/phase7_validation_tests.pl'), run_tests, halt."
 
+# Phase 7 display and human-input polish tests
+swipl -q -g "consult('tests/phase7_polish_tests.pl'), run_tests, halt."
+
 # Heuristic profiles, search, and per-agent match demo
 swipl -q -g "consult('examples/heuristics_demo.pl'), demo, halt."
 
@@ -679,16 +707,32 @@ swipl -q -g "consult('examples/statistics_demo.pl'), demo, halt."
 swipl -q -g "consult('examples/integration_demo.pl'), demo, halt."
 
 # All current tests
-swipl -q -g "consult('tests/phase1_core_tests.pl'), consult('tests/phase2_nim_tests.pl'), consult('tests/phase2_tic_tac_toe_tests.pl'), consult('tests/phase2_connect_four_tests.pl'), consult('tests/phase2_conformance_tests.pl'), consult('tests/phase3_arbiter_tests.pl'), consult('tests/phase3_explanation_tests.pl'), consult('tests/phase3_engine_integration_tests.pl'), consult('tests/phase3_conformance_tests.pl'), consult('tests/phase4_minimax_tests.pl'), consult('tests/phase4_alpha_beta_tests.pl'), consult('tests/phase4_search_control_tests.pl'), consult('tests/phase4_validation_tests.pl'), consult('tests/phase5_heuristic_framework_tests.pl'), consult('tests/phase5_feature_extraction_tests.pl'), consult('tests/phase5_profiles_tests.pl'), consult('tests/phase5_ai_integration_tests.pl'), consult('tests/phase5_validation_tests.pl'), consult('tests/phase6_dsl_tests.pl'), consult('tests/phase6_statistics_tests.pl'), consult('tests/phase6_statistics_query_tests.pl'), consult('tests/phase6_validation_tests.pl'), consult('tests/phase7_integration_tests.pl'), consult('tests/phase7_validation_tests.pl'), (run_tests -> halt(0) ; halt(1))"
+swipl -q -g "consult('tests/phase1_core_tests.pl'), consult('tests/phase2_nim_tests.pl'), consult('tests/phase2_tic_tac_toe_tests.pl'), consult('tests/phase2_connect_four_tests.pl'), consult('tests/phase2_conformance_tests.pl'), consult('tests/phase3_arbiter_tests.pl'), consult('tests/phase3_explanation_tests.pl'), consult('tests/phase3_engine_integration_tests.pl'), consult('tests/phase3_conformance_tests.pl'), consult('tests/phase4_minimax_tests.pl'), consult('tests/phase4_alpha_beta_tests.pl'), consult('tests/phase4_search_control_tests.pl'), consult('tests/phase4_validation_tests.pl'), consult('tests/phase5_heuristic_framework_tests.pl'), consult('tests/phase5_feature_extraction_tests.pl'), consult('tests/phase5_profiles_tests.pl'), consult('tests/phase5_ai_integration_tests.pl'), consult('tests/phase5_validation_tests.pl'), consult('tests/phase6_dsl_tests.pl'), consult('tests/phase6_statistics_tests.pl'), consult('tests/phase6_statistics_query_tests.pl'), consult('tests/phase6_validation_tests.pl'), consult('tests/phase7_integration_tests.pl'), consult('tests/phase7_validation_tests.pl'), consult('tests/phase7_polish_tests.pl'), (run_tests -> halt(0) ; halt(1))"
 ```
 
 ### ▶️ Start a Match
 
 ```prolog
-% Illustrative example
-?- start_match(tic_tac_toe, human, ai).
-?- start_match(nim, ai, ai).
-?- start_match(connect_four, human, human).
+% Create a match and play one controller-selected move
+?- use_module(src/human), use_module(src/ai),
+   use_module(src/games/tic_tac_toe),
+   heuristics:load_profiles,
+   engine:init_match(tic_tac_toe,
+       [x-human, o-ai(alpha_beta, 2, profile(balanced))], Match),
+   engine:display_match(Match),
+   mesalog:try_step(Match, Outcome).
+
+% Let two AI configurations play and record the match
+?- use_module(src/statistics),
+   use_module(src/games/nim),
+   engine:init_match(nim,
+       [player1-ai(alpha_beta, 2, profile(nim_endgame)),
+        player2-ai(minimax, 2, profile(balanced))], Match),
+   statistics:play_match(Match, Id, Final),
+   statistics:match_history(Id, Game, Controllers, InitialState, Result).
+
+% Show any match, including a finished one
+?- engine:display_match(Match).
 ```
 
 ### 🎮 Parse and Apply Moves with the DSL
@@ -820,7 +864,7 @@ Result = win(player2).
 
 ## 🚧 Project Status
 
-MesaLog has a **working implementation of the core engine, games, arbiter, explanations, minimax/alpha-beta AI, configurable heuristics, the move DSL, human/AI move sources, match history, and aggregate statistics**. This README describes the architecture, current APIs, and target capabilities of the system (generic engine, games, adversarial search, configurable heuristics, explainable arbiter, DSL, and history/statistics).
+MesaLog is a **complete implementation of the core engine, games, arbiter, explanations, minimax/alpha-beta AI, configurable heuristics, the move DSL, human/AI move sources, match history, and aggregate statistics**. All seven phases are implemented and covered by automated tests. This README documents the architecture, APIs, commands, and demo scenarios.
 
 **Phase 1 (Core Architecture & Generic Engine) progress:**
 - **Completed:** Generic game interface contract (`src/game.pl`), match engine with controller-based step transitions (`src/engine.pl`), module integration/composition and structured validation/error flow (`src/mesalog.pl`), and minimal interface-conformance/smoke validation tests (`tests/phase1_core_tests.pl`).
@@ -866,9 +910,18 @@ MesaLog has a **working implementation of the core engine, games, arbiter, expla
 **Phase 7 (Integration, Testing, and Finalization) progress:**
 - **Completed (Subphase 1 - End-to-end integration):** `src/human.pl` adds `human` and `human(Stream)` controllers that read DSL text, validate through `mesalog:validate_move/4`, and reprompt after parse or legality errors, completing the interactive text → arbiter → engine path. `src/ai.pl` now installs the Phase 3 `explain_evaluation/5` and `explain_selected_move/6` hooks with namespaced `ai_evaluation/3` and `ai_search/4` contexts, so AI scores and selected moves are traceable and cannot drift from the search actually used by the controllers. `src/explanation.pl` reports legal moves as accepted instead of routing them through rejection messages. `tests/phase7_integration_tests.pl` checks the cross-module seams: DSL text through engine validation into recorded history, AI explanations against direct evaluation/search, scripted human controllers, legality of every AI-vs-AI engine step, `ai_stats` comparison consistency, arbiter/explanation message agreement, status explanations for all games, and statistics recorded from heuristic controllers.
 - **Completed (Subphase 2 - Testing and demos):** `tests/phase7_validation_tests.pl` adds representative scenarios: known full-match results for Nim (`win(player2)`, 12 plies), Tic-Tac-Toe (`win(x)`, 7 plies), and Connect Four (`win(red)`, 19 plies); AI-vs-AI play with different algorithms and heuristic profiles; profile comparison on a fixed position; a scripted human-vs-AI match; history/statistics queries; multi-scenario aggregate checks; and execution checks for the integration and statistics demos. `examples/integration_demo.pl` provides a runnable walkthrough covering human vs AI, AI vs AI, different heuristics, history/statistics, and clearing.
-- **Pending in Phase 7:** configuration/polish (Subphase 3) and documentation/release readiness (Subphase 4).
+- **Completed (Subphase 3 - Configuration and polish):** `engine:display_match/1` adds a shared user-facing match view that prints the game's board through `game:display_state/2` plus the current turn or terminal result. `src/human.pl` now trims whitespace, ignores blank lines, and accepts an optional trailing period, while still reporting parse/legality errors and reprompting. Stale "later phase" comments in `engine`, `explanation`, `ai`, and `mesalog` were updated to describe the installed hooks. `tests/phase7_polish_tests.pl` covers ongoing/finished display, all three games, whitespace/blank-line input, trailing periods, retry after illegal or unparsable input, end-of-file handling, and the `default` profile.
+- **Completed (Subphase 4 - Documentation and release readiness):** `README.md` now documents the implemented quick start, usage, structure, display helper, real configuration syntax, and the final phase status; the integration demo was extended with a match-display section. The full suite passes with 396 tests (384 + 12 polish tests). Suggested release milestone: tag `v1.0.0` after committing this phase.
+- **Pending in Phase 7:** none. Phase 7 is complete.
 
-The module structure, exact predicate signatures, and definitive commands/queries may be refined as development progresses.
+The project is feature-complete across Phases 1–7. Further work would be new games, additional heuristics, or UI layers on top of the existing contracts.
+
+## 🏁 Release Readiness
+
+- **Automated coverage:** 396 tests across 25 test files, covering Phases 1–7.
+- **Runnable demos:** `examples/integration_demo.pl` (full walkthrough), plus `examples/ai_demo.pl`, `examples/heuristics_demo.pl`, and `examples/statistics_demo.pl`.
+- **Configuration:** named profiles in `config/profiles.pl`; machine-specific overrides can live in gitignored `config/local_*.pl` files.
+- **Suggested milestone:** commit the Phase 7 work and tag it `v1.0.0` for delivery.
 
 ## 👥 Authorship and Context
 

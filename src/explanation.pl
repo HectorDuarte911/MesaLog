@@ -105,13 +105,15 @@ result_message(Result, Message) :-
     format(atom(Message), 'The match is finished with result ~w.', [Result]).
 
 %% explain_evaluation(+Game, +State, +EvalContext, -Score, -Explanation)
-% Hook for AI evaluation explanations. No default clauses are provided;
-% AI/search modules can add multifile clauses in later phases.
+% Hook for AI evaluation explanations. src/ai.pl installs clauses for the
+% ai_evaluation(Perspective, Depth, Heuristic) context; other components may
+% add their own clauses without interfering.
 % EvalContext is intentionally generic (depth, heuristic, player, etc.).
 
 %% explain_selected_move(+Game, +State, +SearchContext, -Move, -Score, -Explanation)
-% Hook for AI move-selection explanations. No default clauses are provided;
-% AI/search modules can add multifile clauses in later phases.
+% Hook for AI move-selection explanations. src/ai.pl installs clauses for the
+% ai_search(Algorithm, Perspective, Depth, Heuristic) context; other components
+% may add their own clauses without interfering.
 
 %% explanation_message(+Explanation, -Message)
 % Extracts the human-readable message from an explanation dict.
