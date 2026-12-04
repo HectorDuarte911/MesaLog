@@ -112,7 +112,8 @@ mesalog/
 │       └── connect_four.pl  # Connect Four implementation
 ├── examples/                # Runnable demo queries
 │   ├── ai_demo.pl           # Phase 4 AI move/comparison/match demo
-│   └── heuristics_demo.pl   # Phase 5 profiles, heuristic search, and per-agent match
+│   ├── heuristics_demo.pl   # Phase 5 profiles, heuristic search, and per-agent match
+│   └── statistics_demo.pl   # Phase 6 recorded matches, move history, and aggregate reports
 └── tests/                   # Tests and demo queries
     ├── phase1_core_tests.pl         # Phase 1 interface/engine/integration checks
     ├── phase2_nim_tests.pl           # Phase 2 Nim game module checks
@@ -133,10 +134,12 @@ mesalog/
     ├── phase5_ai_integration_tests.pl # Phase 5 heuristic search and per-agent controllers
     ├── phase5_validation_tests.pl # Phase 5 end-to-end validation and demo checks
     ├── phase6_dsl_tests.pl           # Phase 6 move DSL parsing, translation, and engine integration
-    └── phase6_statistics_tests.pl    # Phase 6 match history recording and clearing
+    ├── phase6_statistics_tests.pl    # Phase 6 match history recording and clearing
+    ├── phase6_statistics_query_tests.pl # Phase 6 aggregate statistics queries
+    └── phase6_validation_tests.pl    # Phase 6 end-to-end DSL/history/statistics validation
 ```
 
-> This structure reflects the project's planned organization; files and their contents may evolve during development. Currently implemented modules are `src/game.pl`, `src/engine.pl`, `src/mesalog.pl`, `src/arbiter.pl`, `src/explanation.pl`, `src/ai.pl`, `src/ai_stats.pl`, `src/heuristics.pl`, `src/dsl.pl`, `src/statistics.pl`, `src/games/nim.pl`, `src/games/tic_tac_toe.pl`, and `src/games/connect_four.pl`, with named profiles in `config/profiles.pl`, validated by `tests/phase1_core_tests.pl`, `tests/phase2_nim_tests.pl`, `tests/phase2_tic_tac_toe_tests.pl`, `tests/phase2_connect_four_tests.pl`, `tests/phase2_conformance_tests.pl`, `tests/phase3_arbiter_tests.pl`, `tests/phase3_explanation_tests.pl`, `tests/phase3_engine_integration_tests.pl`, `tests/phase3_conformance_tests.pl`, `tests/phase4_minimax_tests.pl`, `tests/phase4_alpha_beta_tests.pl`, `tests/phase4_search_control_tests.pl`, `tests/phase4_validation_tests.pl`, `tests/phase5_heuristic_framework_tests.pl`, `tests/phase5_feature_extraction_tests.pl`, `tests/phase5_profiles_tests.pl`, `tests/phase5_ai_integration_tests.pl`, `tests/phase5_validation_tests.pl`, `tests/phase6_dsl_tests.pl`, and `tests/phase6_statistics_tests.pl`. The runnable demos are `examples/ai_demo.pl` and `examples/heuristics_demo.pl`.
+> This structure reflects the project's planned organization; files and their contents may evolve during development. Currently implemented modules are `src/game.pl`, `src/engine.pl`, `src/mesalog.pl`, `src/arbiter.pl`, `src/explanation.pl`, `src/ai.pl`, `src/ai_stats.pl`, `src/heuristics.pl`, `src/dsl.pl`, `src/statistics.pl`, `src/games/nim.pl`, `src/games/tic_tac_toe.pl`, and `src/games/connect_four.pl`, with named profiles in `config/profiles.pl`, validated by `tests/phase1_core_tests.pl`, `tests/phase2_nim_tests.pl`, `tests/phase2_tic_tac_toe_tests.pl`, `tests/phase2_connect_four_tests.pl`, `tests/phase2_conformance_tests.pl`, `tests/phase3_arbiter_tests.pl`, `tests/phase3_explanation_tests.pl`, `tests/phase3_engine_integration_tests.pl`, `tests/phase3_conformance_tests.pl`, `tests/phase4_minimax_tests.pl`, `tests/phase4_alpha_beta_tests.pl`, `tests/phase4_search_control_tests.pl`, `tests/phase4_validation_tests.pl`, `tests/phase5_heuristic_framework_tests.pl`, `tests/phase5_feature_extraction_tests.pl`, `tests/phase5_profiles_tests.pl`, `tests/phase5_ai_integration_tests.pl`, `tests/phase5_validation_tests.pl`, `tests/phase6_dsl_tests.pl`, `tests/phase6_statistics_tests.pl`, `tests/phase6_statistics_query_tests.pl`, and `tests/phase6_validation_tests.pl`. The runnable demos are `examples/ai_demo.pl`, `examples/heuristics_demo.pl`, and `examples/statistics_demo.pl`.
 
 ## 🔌 Generic Game Interface
 
@@ -494,19 +497,20 @@ The DSL decouples how the user expresses a move from its internal representation
 
 MesaLog uses Prolog's **dynamic database** mechanisms to record match information, enabling later queries about match progress and results.
 
-### 🧰 Implemented and Planned Capabilities
+### 🧰 Implemented Capabilities
 
 - Recording of match metadata, state snapshots, moves, and ordered events through dynamic facts (`assertz/1`), implemented in `src/statistics.pl`.
 - Clearing individual or all histories (`retractall/1`) through `clear_history/0,1`.
-- Recording APIs `record_match/2`, `record_step/3`, `recorded_step/4`, `finish_history/2`, and `play_match/3`, with read access through `history_match/4`, `history_state/3`, `history_move/4`, `history_event/4`, `match_history/5`, and `move_count/2`.
-- Aggregate queries and analysis using predicates such as `findall/3`, `bagof/3`, and `setof/3` are planned for the next subphase.
+- Recording APIs `record_match/2`, `record_step/3`, `recorded_step/4`, `finish_history/2`, and `play_match/3`, with direct read access through `history_match/4`, `history_state/3`, `history_move/4`, `history_event/4`, `match_history/5`, `move_count/2`, `move_history/2`, and `last_event/3`.
+- Aggregate queries built with `findall/3` and `sort/2`: `completed_match/4`, `match_winner/3`, `draw_match/2`, `match_count/1`, `completed_match_count/1`, `draw_count/1`, `matches_by_game/2`, `wins_by_game/2`, `draws_by_game/2`, `move_count_by_game/2`, `outcomes_by_game/3`, `wins_by_player/2`, `wins_by_controller/2`, `player_statistics/2`, and `controller_statistics/2`.
 
-### 🔍 Planned Query Examples
+### 🔍 Query Examples
 
-- List the move history of a match.
-- Obtain the number of wins per player or per game.
-- Query results by type of heuristic used.
-- Analyze matches that ended in a draw.
+- List the move history of a match with `move_history/2` or `history_move/4`.
+- Obtain wins per player or per game with `wins_by_player/2` and `wins_by_game/2`.
+- Compare outcomes by heuristic/configuration with `wins_by_controller/2` and `controller_statistics/2`.
+- Analyze draws with `draw_match/2`, `draw_count/1`, and `draws_by_game/2`.
+- Summarize a participant with `player_statistics/2`.
 
 ## 📐 Declarative Design Principles
 
@@ -628,11 +632,20 @@ swipl -q -g "consult('tests/phase6_dsl_tests.pl'), run_tests, halt."
 # Phase 6 match history tests
 swipl -q -g "consult('tests/phase6_statistics_tests.pl'), run_tests, halt."
 
+# Phase 6 aggregate statistics query tests
+swipl -q -g "consult('tests/phase6_statistics_query_tests.pl'), run_tests, halt."
+
+# Phase 6 end-to-end validation and statistics demo tests
+swipl -q -g "consult('tests/phase6_validation_tests.pl'), run_tests, halt."
+
 # Heuristic profiles, search, and per-agent match demo
 swipl -q -g "consult('examples/heuristics_demo.pl'), demo, halt."
 
+# Recorded matches, move history, and aggregate statistics demo
+swipl -q -g "consult('examples/statistics_demo.pl'), demo, halt."
+
 # All current tests
-swipl -q -g "consult('tests/phase1_core_tests.pl'), consult('tests/phase2_nim_tests.pl'), consult('tests/phase2_tic_tac_toe_tests.pl'), consult('tests/phase2_connect_four_tests.pl'), consult('tests/phase2_conformance_tests.pl'), consult('tests/phase3_arbiter_tests.pl'), consult('tests/phase3_explanation_tests.pl'), consult('tests/phase3_engine_integration_tests.pl'), consult('tests/phase3_conformance_tests.pl'), consult('tests/phase4_minimax_tests.pl'), consult('tests/phase4_alpha_beta_tests.pl'), consult('tests/phase4_search_control_tests.pl'), consult('tests/phase4_validation_tests.pl'), consult('tests/phase5_heuristic_framework_tests.pl'), consult('tests/phase5_feature_extraction_tests.pl'), consult('tests/phase5_profiles_tests.pl'), consult('tests/phase5_ai_integration_tests.pl'), consult('tests/phase5_validation_tests.pl'), consult('tests/phase6_dsl_tests.pl'), consult('tests/phase6_statistics_tests.pl'), (run_tests -> halt(0) ; halt(1))"
+swipl -q -g "consult('tests/phase1_core_tests.pl'), consult('tests/phase2_nim_tests.pl'), consult('tests/phase2_tic_tac_toe_tests.pl'), consult('tests/phase2_connect_four_tests.pl'), consult('tests/phase2_conformance_tests.pl'), consult('tests/phase3_arbiter_tests.pl'), consult('tests/phase3_explanation_tests.pl'), consult('tests/phase3_engine_integration_tests.pl'), consult('tests/phase3_conformance_tests.pl'), consult('tests/phase4_minimax_tests.pl'), consult('tests/phase4_alpha_beta_tests.pl'), consult('tests/phase4_search_control_tests.pl'), consult('tests/phase4_validation_tests.pl'), consult('tests/phase5_heuristic_framework_tests.pl'), consult('tests/phase5_feature_extraction_tests.pl'), consult('tests/phase5_profiles_tests.pl'), consult('tests/phase5_ai_integration_tests.pl'), consult('tests/phase5_validation_tests.pl'), consult('tests/phase6_dsl_tests.pl'), consult('tests/phase6_statistics_tests.pl'), consult('tests/phase6_statistics_query_tests.pl'), consult('tests/phase6_validation_tests.pl'), (run_tests -> halt(0) ; halt(1))"
 ```
 
 ### ▶️ Start a Match
@@ -730,13 +743,33 @@ Result = win(player2).
 % Clearing one history or all histories
 ?- statistics:clear_history(my_match).
 ?- statistics:clear_history.
+
+% Aggregate reports derived from the dynamic records
+?- statistics:match_count(Matches),
+   statistics:completed_match_count(Completed),
+   statistics:draw_count(Draws).
+
+?- statistics:matches_by_game(Game, Matches).
+?- statistics:wins_by_game(Game, Wins).
+?- statistics:draws_by_game(Game, Draws).
+?- statistics:move_count_by_game(Game, Moves).
+?- statistics:outcomes_by_game(Game, Outcome, Count).
+
+?- statistics:wins_by_player(Player, Wins).
+?- statistics:wins_by_controller(Controller, Wins).
+?- statistics:player_statistics(Player, Summary).
+?- statistics:controller_statistics(Controller, Summary).
+
+% Move timeline and last event
+?- statistics:move_history(Id, Moves).
+?- statistics:last_event(Id, Event, Detail).
 ```
 
-`record_match/2` accepts a variable (fresh integer identifier), an atom, or an integer; explicit identifiers must be unused. `record_step/3` records a transition already produced by the engine, `recorded_step/4` combines the engine step and the recording, and `finish_history/2` stores the terminal result and appends an end event. State snapshots are numbered from 0 (initial state), so history remains queryable without replaying the match. Aggregate statistics queries are the next Phase 6 subphase.
+`player_statistics/2` and `controller_statistics/2` return `summary(Games, Wins, Losses, Draws)` over completed matches. For a player, `Games` counts completed matches in which the player appears; for a controller, outcomes are relative to the player using that configuration. `record_match/2` accepts a variable (fresh integer identifier), an atom, or an integer; explicit identifiers must be unused. `record_step/3` records a transition already produced by the engine, `recorded_step/4` combines the engine step and the recording, and `finish_history/2` stores the terminal result and appends an end event. State snapshots are numbered from 0 (initial state), so history remains queryable without replaying the match. Aggregate reports are recomputed on demand from the dynamic records, so `clear_history/0,1` immediately updates every count. `examples/statistics_demo.pl` exercises the complete flow.
 
 ## 🚧 Project Status
 
-MesaLog has a **working implementation of the core engine, games, arbiter, explanations, minimax/alpha-beta AI, configurable heuristics, the move DSL, and match history**, with aggregate statistics queries under construction. This README describes the architecture, current APIs, and target capabilities of the system (generic engine, games, adversarial search, configurable heuristics, explainable arbiter, DSL, and history/statistics).
+MesaLog has a **working implementation of the core engine, games, arbiter, explanations, minimax/alpha-beta AI, configurable heuristics, the move DSL, match history, and aggregate statistics**. This README describes the architecture, current APIs, and target capabilities of the system (generic engine, games, adversarial search, configurable heuristics, explainable arbiter, DSL, and history/statistics).
 
 **Phase 1 (Core Architecture & Generic Engine) progress:**
 - **Completed:** Generic game interface contract (`src/game.pl`), match engine with controller-based step transitions (`src/engine.pl`), module integration/composition and structured validation/error flow (`src/mesalog.pl`), and minimal interface-conformance/smoke validation tests (`tests/phase1_core_tests.pl`).
@@ -775,7 +808,9 @@ MesaLog has a **working implementation of the core engine, games, arbiter, expla
 **Phase 6 (DSL, History, and Statistics) progress:**
 - **Completed (Subphase 1 - Move DSL):** `src/dsl.pl` declares readable operators with `op/3` and translates phrases such as `remove 2 from 1.`, `place x at (2,3).`, and `drop piece in 4.` into the internal `remove(Heap, Amount)`, `place(Row, Col)`, and `drop(Column)` terms. `read_move/4` accepts atoms or strings and parses with the DSL operator table, `parse_move/4` translates already parsed terms, `move_text/4` renders moves back to readable text, and `install_operators/0,1` copies the operators into caller modules. Tic-Tac-Toe validates that an explicit mark matches the player to move. Legality remains in the arbiter: `try_text/3` resolves the game/state from a match, parses the phrase, and routes the internal move through `mesalog:try_move/3`. Validated by `tests/phase6_dsl_tests.pl`.
 - **Completed (Subphase 2 - Match history):** `src/statistics.pl` records match metadata/results, numbered state snapshots, moves, and an ordered event timeline in the dynamic database. Identifiers are generated or supplied explicitly, and explicit identifiers cannot overwrite an existing history. `record_match/2` captures metadata and the initial state, `record_step/3` stores a transition and its resulting state, `recorded_step/4` combines an engine step with recording, `finish_history/2` stores the terminal result, and `play_match/3` records a complete match without changing `engine:step_match/3`. `match_history/5`, `move_count/2`, and the `history_*` predicates expose the records, while `clear_history/0,1` remove all or one history. Validated by `tests/phase6_statistics_tests.pl`.
-- **Pending in Phase 6:** aggregate statistics queries and their validation/demo.
+- **Completed (Subphase 3 - Statistics and queries):** `src/statistics.pl` derives aggregate reports on demand with `findall/3` and `sort/2`, so no counters duplicate the dynamic records. `completed_match/4`, `match_winner/3`, and `draw_match/2` filter results; `match_count/1`, `completed_match_count/1`, and `draw_count/1` count matches; `matches_by_game/2`, `wins_by_game/2`, `draws_by_game/2`, `move_count_by_game/2`, and `outcomes_by_game/3` report per-game distributions; `wins_by_player/2`, `wins_by_controller/2`, `player_statistics/2`, and `controller_statistics/2` summarize participants and configurations as `summary(Games, Wins, Losses, Draws)`. `move_history/2` and `last_event/3` expose timelines. Ground arguments are matched deterministically and free arguments enumerate. Validated by `tests/phase6_statistics_query_tests.pl`.
+- **Completed (Subphase 4 - Validation and demos):** `tests/phase6_validation_tests.pl` combines the DSL, history, and statistics: readable text is parsed and recorded, recorded moves round-trip through `move_text/4` and `read_move/4`, full Nim/Tic-Tac-Toe/Connect Four matches keep their known results and ply counts, recording leaves engine results unchanged, clearing resets every report, and the demonstration runs. `examples/statistics_demo.pl` records three engine matches and a scripted draw, then prints move history, per-game outcomes, per-player summaries, and per-controller summaries.
+- **Pending in Phase 6:** none. Phase 6 is complete; Phase 7 covers final integration, testing, and documentation.
 
 The module structure, exact predicate signatures, and definitive commands/queries may be refined as development progresses.
 

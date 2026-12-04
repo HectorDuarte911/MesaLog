@@ -23,12 +23,6 @@ terminal_nim_match(Match) :-
     Match = match(nim, nim_state([0, 0, 0], player1),
                   [player1-first_legal, player2-first_legal]).
 
-last_event(Id, Event, Detail) :-
-    history_event(Id, Sequence, Event, Detail),
-    \+ ( history_event(Id, Later, _Event, _Detail),
-         Later > Sequence
-       ).
-
 :- begin_tests(phase6_statistics).
 
 test(records_initial_match_metadata) :-
@@ -128,7 +122,7 @@ test(finish_history_stores_result_and_end_event) :-
     statistics:finish_history(history1, win(player1)),
     statistics:history_match(history1, nim, _, win(player1)),
     statistics:history_event(history1, 2, end(win(player1)), win(player1)),
-    last_event(history1, end(win(player1)), win(player1)).
+    statistics:last_event(history1, end(win(player1)), win(player1)).
 
 test(play_match_records_full_nim_game) :-
     statistics:clear_history,
@@ -145,7 +139,7 @@ test(play_match_records_full_nim_game) :-
     statistics:history_state(Id, 12, FinalState),
     statistics:history_move(Id, 1, player1, _),
     statistics:history_move(Id, 12, player2, _),
-    last_event(Id, end(win(player2)), win(player2)).
+    statistics:last_event(Id, end(win(player2)), win(player2)).
 
 test(play_match_records_full_tic_tac_toe_game) :-
     statistics:clear_history,
@@ -158,7 +152,7 @@ test(play_match_records_full_tic_tac_toe_game) :-
     statistics:history_move(Id, 7, x, _),
     engine:match_state(FinalMatch, FinalState),
     statistics:history_state(Id, 7, FinalState),
-    last_event(Id, end(win(x)), win(x)).
+    statistics:last_event(Id, end(win(x)), win(x)).
 
 test(play_match_on_terminal_match_records_no_moves) :-
     statistics:clear_history,
