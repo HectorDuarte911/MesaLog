@@ -41,6 +41,7 @@ Thanks to this separation, the same engine can run different games as long as th
 - **Move and state explanation**: support for inspecting why a decision or evaluation was made, including AI evaluations and selected moves.
 - **Move DSL**: expressive notation for entering moves.
 - **History and statistics**: storage and querying of matches, results, and metrics.
+- **Visual web UI**: a local browser interface served by SWI-Prolog, with human-vs-human play for all three games and a JSON API behind it.
 - **Declarative design**: the state is represented as an immutable term transformed through predicates (without destructive mutation of the board).
 
 ## 🚀 Quick Start
@@ -57,6 +58,13 @@ The other runnable demos focus on one area each:
 swipl -q -g "consult('examples/ai_demo.pl'), demo, halt."
 swipl -q -g "consult('examples/heuristics_demo.pl'), demo, halt."
 swipl -q -g "consult('examples/statistics_demo.pl'), demo, halt."
+```
+
+To play in a browser, start the visual layer and open the printed URL:
+
+```bash
+swipl -q examples/web_ui.pl
+# MesaLog web UI running at http://localhost:8080/
 ```
 
 To play from the SWI-Prolog toplevel, load the integration, human, and AI modules, then create a match:
@@ -120,6 +128,9 @@ MesaLog is organized into layers/components with well-defined responsibilities:
 11. **Human move source (`human`)**  
     Installs `human` and `human(Stream)` controllers as `engine:choose_move/5` clauses. `src/human.pl` reads DSL text, validates it through `mesalog:validate_move/4`, and reprompts after parse or legality errors, closing the interactive text → arbiter → engine loop without bypassing validation.
 
+12. **Visual web layer (`web`)**  
+    Serves the browser interface and a small JSON API over HTTP. `src/web.pl` is presentation/controller code only: it creates matches with `engine:init_match/3`, applies moves through `mesalog:try_move/3` (and therefore the arbiter), and converts immutable states into JSON-ready dicts. Live matches are kept in an in-memory registry guarded by `with_mutex/2`, while the static shell, styles, and client script live in `web/`.
+
 ## 🗂️ Repository Structure
 
 ```text
@@ -141,15 +152,21 @@ mesalog/
 │   ├── statistics.pl        # Match history and statistics
 │   ├── dsl.pl               # Move DSL (op/3)
 │   ├── human.pl             # Human move source backed by the DSL
+│   ├── web.pl               # HTTP server, JSON API, and in-memory sessions
 │   └── games/
 │       ├── nim.pl           # Nim implementation
 │       ├── tic_tac_toe.pl   # Tic-Tac-Toe implementation
 │       └── connect_four.pl  # Connect Four implementation
+├── web/                     # Static browser interface served by src/web.pl
+│   ├── index.html           # App shell: picker, board, status, move log
+│   ├── style.css            # Responsive visual design
+│   └── app.js               # Client: fetch API, render boards, send moves
 ├── examples/                # Runnable demo queries
 │   ├── ai_demo.pl           # Phase 4 AI move/comparison/match demo
 │   ├── heuristics_demo.pl   # Phase 5 profiles, heuristic search, and per-agent match
 │   ├── statistics_demo.pl   # Phase 6 recorded matches, move history, and aggregate reports
-│   └── integration_demo.pl  # Phase 7 human-vs-AI, AI-vs-AI, heuristics, and statistics walkthrough
+│   ├── integration_demo.pl  # Phase 7 human-vs-AI, AI-vs-AI, heuristics, and statistics walkthrough
+│   └── web_ui.pl            # Phase 8 web UI launcher
 └── tests/                   # Tests and demo queries
     ├── phase1_core_tests.pl         # Phase 1 interface/engine/integration checks
     ├── phase2_nim_tests.pl           # Phase 2 Nim game module checks
@@ -175,10 +192,57 @@ mesalog/
     ├── phase6_validation_tests.pl    # Phase 6 end-to-end DSL/history/statistics validation
     ├── phase7_integration_tests.pl   # Phase 7 cross-module integration checks
     ├── phase7_validation_tests.pl    # Phase 7 representative scenarios and demo checks
-    └── phase7_polish_tests.pl        # Phase 7 display and human-input polish checks
+    ├── phase7_polish_tests.pl        # Phase 7 display and human-input polish checks
+    └── phase8_web_tests.pl           # Phase 8 JSON conversion and live HTTP surface checks
 ```
 
-> This structure reflects the implemented project. Modules are `src/game.pl`, `src/engine.pl`, `src/mesalog.pl`, `src/arbiter.pl`, `src/explanation.pl`, `src/ai.pl`, `src/ai_stats.pl`, `src/heuristics.pl`, `src/dsl.pl`, `src/statistics.pl`, `src/human.pl`, `src/games/nim.pl`, `src/games/tic_tac_toe.pl`, and `src/games/connect_four.pl`, with named profiles in `config/profiles.pl`, validated by `tests/phase1_core_tests.pl`, `tests/phase2_nim_tests.pl`, `tests/phase2_tic_tac_toe_tests.pl`, `tests/phase2_connect_four_tests.pl`, `tests/phase2_conformance_tests.pl`, `tests/phase3_arbiter_tests.pl`, `tests/phase3_explanation_tests.pl`, `tests/phase3_engine_integration_tests.pl`, `tests/phase3_conformance_tests.pl`, `tests/phase4_minimax_tests.pl`, `tests/phase4_alpha_beta_tests.pl`, `tests/phase4_search_control_tests.pl`, `tests/phase4_validation_tests.pl`, `tests/phase5_heuristic_framework_tests.pl`, `tests/phase5_feature_extraction_tests.pl`, `tests/phase5_profiles_tests.pl`, `tests/phase5_ai_integration_tests.pl`, `tests/phase5_validation_tests.pl`, `tests/phase6_dsl_tests.pl`, `tests/phase6_statistics_tests.pl`, `tests/phase6_statistics_query_tests.pl`, `tests/phase6_validation_tests.pl`, `tests/phase7_integration_tests.pl`, `tests/phase7_validation_tests.pl`, and `tests/phase7_polish_tests.pl`. The runnable demos are `examples/ai_demo.pl`, `examples/heuristics_demo.pl`, `examples/statistics_demo.pl`, and `examples/integration_demo.pl`.
+> This structure reflects the implemented project. Modules are `src/game.pl`, `src/engine.pl`, `src/mesalog.pl`, `src/arbiter.pl`, `src/explanation.pl`, `src/ai.pl`, `src/ai_stats.pl`, `src/heuristics.pl`, `src/dsl.pl`, `src/statistics.pl`, `src/human.pl`, `src/web.pl`, `src/games/nim.pl`, `src/games/tic_tac_toe.pl`, and `src/games/connect_four.pl`, with named profiles in `config/profiles.pl`, static assets in `web/`, validated by `tests/phase1_core_tests.pl`, `tests/phase2_nim_tests.pl`, `tests/phase2_tic_tac_toe_tests.pl`, `tests/phase2_connect_four_tests.pl`, `tests/phase2_conformance_tests.pl`, `tests/phase3_arbiter_tests.pl`, `tests/phase3_explanation_tests.pl`, `tests/phase3_engine_integration_tests.pl`, `tests/phase3_conformance_tests.pl`, `tests/phase4_minimax_tests.pl`, `tests/phase4_alpha_beta_tests.pl`, `tests/phase4_search_control_tests.pl`, `tests/phase4_validation_tests.pl`, `tests/phase5_heuristic_framework_tests.pl`, `tests/phase5_feature_extraction_tests.pl`, `tests/phase5_profiles_tests.pl`, `tests/phase5_ai_integration_tests.pl`, `tests/phase5_validation_tests.pl`, `tests/phase6_dsl_tests.pl`, `tests/phase6_statistics_tests.pl`, `tests/phase6_statistics_query_tests.pl`, `tests/phase6_validation_tests.pl`, `tests/phase7_integration_tests.pl`, `tests/phase7_validation_tests.pl`, `tests/phase7_polish_tests.pl`, and `tests/phase8_web_tests.pl`. The runnable demos are `examples/ai_demo.pl`, `examples/heuristics_demo.pl`, `examples/statistics_demo.pl`, `examples/integration_demo.pl`, and `examples/web_ui.pl`.
+
+## 🌐 Visual Web UI
+
+MesaLog ships with a local browser interface served by SWI-Prolog. It is a thin presentation layer over the same engine: every click is converted to an internal move, validated by the arbiter, applied immutably, and returned as a new view.
+
+### ▶️ Run It
+
+```bash
+swipl -q examples/web_ui.pl
+```
+
+Open the printed URL (by default `http://localhost:8080/`). Use `Ctrl+C` to stop the server. To choose another port:
+
+```prolog
+?- use_module(src/web), web:serve(9090).
+```
+
+### 🎮 What You Can Do
+
+- Pick **Nim**, **Tic-Tac-Toe**, or **Connect Four** from the header.
+- Play human vs human on the same browser (hotseat).
+- Click cells or drop columns, or use the `Take N` buttons in Nim.
+- See whose turn it is, a live move log, legal-move highlighting, and a result overlay.
+- Start a new match at any time; the current match is remembered across page reloads.
+
+### 🧩 JSON API
+
+The client only talks to these endpoints:
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/api/games` | Game catalog (id, name, kind, players, move type). |
+| `POST` | `/api/match` | Create a match from `{"game":"tic_tac_toe"}`. |
+| `GET` | `/api/match/:id` | Current view of a match. |
+| `POST` | `/api/match/:id/move` | Apply a move such as `{"type":"place","row":2,"col":3}`, `{"type":"drop","col":4}`, or `{"type":"remove","heap":1,"amount":2}`. |
+| `GET` | `/` | Static app shell, styles, and client script. |
+
+A successful response has the shape `{"ok":true,"match":{...}}`. Errors use `{"ok":false,"error":"..."}` with `400` for invalid moves and `404` for unknown matches.
+
+### 🏛️ Design Notes
+
+- `src/web.pl` contains no game rules. It delegates creation to `engine:init_match/3` and moves to `mesalog:try_move/3`, so the arbiter remains the single gate for legality.
+- Live matches are stored in a dynamic predicate and every read-modify-write cycle runs under `with_mutex/2`, because the HTTP server handles requests in worker threads.
+- The browser receives JSON-ready dicts (`state`, `status`, `legal_moves`, `moves`) and renders them per game kind (`heaps` or `grid`); it never parses Prolog terms.
+- The static files are resolved relative to `src/web.pl`, so the server works from any current directory.
+- The current scope is human vs human. AI controllers, heuristics, explanations, and replay/statistics in the browser are natural extensions of the same API.
 
 ## 🔌 Generic Game Interface
 
@@ -697,6 +761,9 @@ swipl -q -g "consult('tests/phase7_validation_tests.pl'), run_tests, halt."
 # Phase 7 display and human-input polish tests
 swipl -q -g "consult('tests/phase7_polish_tests.pl'), run_tests, halt."
 
+# Phase 8 web JSON conversion and live HTTP surface tests
+swipl -q -g "consult('tests/phase8_web_tests.pl'), run_tests, halt."
+
 # Heuristic profiles, search, and per-agent match demo
 swipl -q -g "consult('examples/heuristics_demo.pl'), demo, halt."
 
@@ -707,7 +774,7 @@ swipl -q -g "consult('examples/statistics_demo.pl'), demo, halt."
 swipl -q -g "consult('examples/integration_demo.pl'), demo, halt."
 
 # All current tests
-swipl -q -g "consult('tests/phase1_core_tests.pl'), consult('tests/phase2_nim_tests.pl'), consult('tests/phase2_tic_tac_toe_tests.pl'), consult('tests/phase2_connect_four_tests.pl'), consult('tests/phase2_conformance_tests.pl'), consult('tests/phase3_arbiter_tests.pl'), consult('tests/phase3_explanation_tests.pl'), consult('tests/phase3_engine_integration_tests.pl'), consult('tests/phase3_conformance_tests.pl'), consult('tests/phase4_minimax_tests.pl'), consult('tests/phase4_alpha_beta_tests.pl'), consult('tests/phase4_search_control_tests.pl'), consult('tests/phase4_validation_tests.pl'), consult('tests/phase5_heuristic_framework_tests.pl'), consult('tests/phase5_feature_extraction_tests.pl'), consult('tests/phase5_profiles_tests.pl'), consult('tests/phase5_ai_integration_tests.pl'), consult('tests/phase5_validation_tests.pl'), consult('tests/phase6_dsl_tests.pl'), consult('tests/phase6_statistics_tests.pl'), consult('tests/phase6_statistics_query_tests.pl'), consult('tests/phase6_validation_tests.pl'), consult('tests/phase7_integration_tests.pl'), consult('tests/phase7_validation_tests.pl'), consult('tests/phase7_polish_tests.pl'), (run_tests -> halt(0) ; halt(1))"
+swipl -q -g "consult('tests/phase1_core_tests.pl'), consult('tests/phase2_nim_tests.pl'), consult('tests/phase2_tic_tac_toe_tests.pl'), consult('tests/phase2_connect_four_tests.pl'), consult('tests/phase2_conformance_tests.pl'), consult('tests/phase3_arbiter_tests.pl'), consult('tests/phase3_explanation_tests.pl'), consult('tests/phase3_engine_integration_tests.pl'), consult('tests/phase3_conformance_tests.pl'), consult('tests/phase4_minimax_tests.pl'), consult('tests/phase4_alpha_beta_tests.pl'), consult('tests/phase4_search_control_tests.pl'), consult('tests/phase4_validation_tests.pl'), consult('tests/phase5_heuristic_framework_tests.pl'), consult('tests/phase5_feature_extraction_tests.pl'), consult('tests/phase5_profiles_tests.pl'), consult('tests/phase5_ai_integration_tests.pl'), consult('tests/phase5_validation_tests.pl'), consult('tests/phase6_dsl_tests.pl'), consult('tests/phase6_statistics_tests.pl'), consult('tests/phase6_statistics_query_tests.pl'), consult('tests/phase6_validation_tests.pl'), consult('tests/phase7_integration_tests.pl'), consult('tests/phase7_validation_tests.pl'), consult('tests/phase7_polish_tests.pl'), consult('tests/phase8_web_tests.pl'), (run_tests -> halt(0) ; halt(1))"
 ```
 
 ### ▶️ Start a Match
@@ -864,7 +931,7 @@ Result = win(player2).
 
 ## 🚧 Project Status
 
-MesaLog is a **complete implementation of the core engine, games, arbiter, explanations, minimax/alpha-beta AI, configurable heuristics, the move DSL, human/AI move sources, match history, and aggregate statistics**. All seven phases are implemented and covered by automated tests. This README documents the architecture, APIs, commands, and demo scenarios.
+MesaLog is a **complete implementation of the core engine, games, arbiter, explanations, minimax/alpha-beta AI, configurable heuristics, the move DSL, human/AI move sources, match history, aggregate statistics, and a local visual web UI**. Phases 1–7 are implemented and covered by automated tests; the Phase 8 visual layer is implemented as an MVP (HTTP skeleton, JSON API, and human-vs-human play). This README documents the architecture, APIs, commands, and demo scenarios.
 
 **Phase 1 (Core Architecture & Generic Engine) progress:**
 - **Completed:** Generic game interface contract (`src/game.pl`), match engine with controller-based step transitions (`src/engine.pl`), module integration/composition and structured validation/error flow (`src/mesalog.pl`), and minimal interface-conformance/smoke validation tests (`tests/phase1_core_tests.pl`).
@@ -914,14 +981,21 @@ MesaLog is a **complete implementation of the core engine, games, arbiter, expla
 - **Completed (Subphase 4 - Documentation and release readiness):** `README.md` now documents the implemented quick start, usage, structure, display helper, real configuration syntax, and the final phase status; the integration demo was extended with a match-display section. The full suite passes with 396 tests (384 + 12 polish tests). Suggested release milestone: tag `v1.0.0` after committing this phase.
 - **Pending in Phase 7:** none. Phase 7 is complete.
 
-The project is feature-complete across Phases 1–7. Further work would be new games, additional heuristics, or UI layers on top of the existing contracts.
+**Phase 8 (Visual Web Layer) progress:**
+- **Completed (Subphase 1 - HTTP skeleton and JSON API):** `src/web.pl` starts/stops the SWI-Prolog HTTP server, registers dispatch handlers, serves static files, and exposes `GET /api/games`, `POST /api/match`, `GET /api/match/:id`, and `POST /api/match/:id/move`. Live matches are kept in an in-memory dynamic registry with UUID identifiers and `with_mutex/2` protection. Incoming JSON moves are normalized to internal terms and applied only through `mesalog:try_move/3`, so the arbiter stays authoritative.
+- **Completed (Subphase 2 - Board rendering and human moves):** `web/index.html`, `web/style.css`, and `web/app.js` provide a responsive interface with a game selector, board renderers for heaps and grids, legal-move highlighting, turn/status display, move log, result overlay, and new-match controls. The client is a thin `fetch` consumer of the JSON API and never evaluates rules locally.
+- **Completed (Validation):** `tests/phase8_web_tests.pl` covers state/status/move conversion, registry behavior, invalid payloads, known errors, and a live HTTP round trip on a dynamic port (catalog, create, move, state, rejected move, unknown match, and static assets).
+- **Deferred:** AI controls, heuristic selection, explanations, replay, and statistics inside the browser (planned as later Phase 8 subphases on top of the same API).
+
+The project is feature-complete across Phases 1–7, with a working Phase 8 MVP web interface. Further work would be new games, additional heuristics, or richer UI layers on top of the existing contracts.
 
 ## 🏁 Release Readiness
 
-- **Automated coverage:** 396 tests across 25 test files, covering Phases 1–7.
-- **Runnable demos:** `examples/integration_demo.pl` (full walkthrough), plus `examples/ai_demo.pl`, `examples/heuristics_demo.pl`, and `examples/statistics_demo.pl`.
+- **Automated coverage:** 417 tests across 26 test files, covering Phases 1–8 (396 core tests plus 21 web-layer tests).
+- **Runnable demos:** `examples/integration_demo.pl` (full walkthrough), plus `examples/ai_demo.pl`, `examples/heuristics_demo.pl`, `examples/statistics_demo.pl`, and `examples/web_ui.pl`.
+- **Web interface:** `swipl -q examples/web_ui.pl`, then open `http://localhost:8080/`; static assets live in `web/` and the API/session layer in `src/web.pl`.
 - **Configuration:** named profiles in `config/profiles.pl`; machine-specific overrides can live in gitignored `config/local_*.pl` files.
-- **Suggested milestone:** commit the Phase 7 work and tag it `v1.0.0` for delivery.
+- **Suggested milestone:** commit the Phase 7 work and tag it `v1.0.0` for delivery; treat Phase 8 as a post-release visual layer.
 
 ## 👥 Authorship and Context
 

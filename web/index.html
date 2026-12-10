@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MesaLog · visual board game engine</title>
+  <meta name="description" content="A visual interface for MesaLog, the explainable board game engine written in SWI-Prolog.">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="aurora" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">◆</span>
+      <div>
+        <h1>MesaLog</h1>
+        <p>Explainable board game engine</p>
+      </div>
+    </div>
+
+    <nav class="game-picker" id="game-picker" aria-label="Choose a game"></nav>
+
+    <button class="new-match" id="new-match" type="button">
+      <span aria-hidden="true">↻</span> New match
+    </button>
+  </header>
+
+  <main class="layout">
+    <section class="board-panel" aria-live="polite">
+      <div class="match-header">
+        <div class="players" id="players"></div>
+        <div class="status" id="status">Loading…</div>
+      </div>
+
+      <div class="board-shell">
+        <div class="board" id="board"></div>
+        <div class="overlay" id="overlay" hidden>
+          <div class="overlay-card">
+            <span class="overlay-kicker">Match finished</span>
+            <strong id="overlay-result"></strong>
+            <button class="overlay-button" id="overlay-new" type="button">Play again</button>
+          </div>
+        </div>
+      </div>
+
+      <p class="hint" id="hint"></p>
+    </section>
+
+    <aside class="side-panel">
+      <section class="card">
+        <div class="card-head">
+          <h2>Move log</h2>
+          <span class="pill" id="move-count">0 plies</span>
+        </div>
+        <ol class="move-log" id="move-log">
+          <li class="empty">No moves yet.</li>
+        </ol>
+      </section>
+
+      <section class="card">
+        <h2>How to play</h2>
+        <p class="how-to" id="how-to">Choose a game above to begin.</p>
+        <div class="engine-note">
+          <span class="dot" aria-hidden="true"></span>
+          Every move is validated by the MesaLog arbiter before it reaches the engine.
+        </div>
+      </section>
+    </aside>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <noscript>
+    <p class="noscript">This visual interface needs JavaScript. You can still play from the SWI-Prolog toplevel.</p>
+  </noscript>
+
+  <script src="/app.js"></script>
+</body>
+</html>
