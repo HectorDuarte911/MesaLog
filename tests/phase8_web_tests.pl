@@ -4,6 +4,7 @@
 :- use_module(library(http/http_client)).
 :- use_module('../src/web').
 :- use_module('../src/engine').
+:- use_module('../src/statistics').
 :- use_module('../src/games/nim').
 :- use_module('../src/games/tic_tac_toe').
 :- use_module('../src/games/connect_four').
@@ -27,6 +28,32 @@ c4_board([
     [e, e, e, e, e, e, e],
     [red, e, e, e, e, e, e]
 ]).
+
+reset_web_state :-
+    web:clear_matches,
+    statistics:clear_history.
+
+controller_entry(Player, Controllers, Entry) :-
+    once((member(Entry, Controllers), get_dict(player, Entry, Player))).
+
+board_cell(Board, Row, Col, Value) :-
+    RowIndex is Row - 1,
+    ColIndex is Col - 1,
+    nth0(RowIndex, Board, BoardRow),
+    nth0(ColIndex, BoardRow, Value).
+
+dict_row(Key, Value, Rows, Row) :-
+    once((member(Row, Rows), get_dict(Key, Row, Value))).
+
+play_move(Id, Row, Col) :-
+    web:apply_move(Id, _{type: "place", row: Row, col: Col}, ok(_)).
+
+play_scripted_ttt_win(Id) :-
+    play_move(Id, 1, 1),
+    play_move(Id, 2, 1),
+    play_move(Id, 1, 2),
+    play_move(Id, 2, 2),
+    play_move(Id, 1, 3).
 
 :- begin_tests(phase8_web).
 
@@ -190,6 +217,181 @@ test(game_catalog_lists_all_games) :-
              get_dict(move_type, Game, _)
            )).
 
+test(game_catalog_exposes_ai_options) :-
+    reset_web_state,
+    web:game_catalog(Games),
+    forall(member(Game, Games),
+           ( get_dict(ai, Game, AI),
+             get_dict(algorithms, AI, Algorithms),
+             get_dict(default_algorithm, AI, DefaultAlgorithm),
+             memberchk(DefaultAlgorithm, Algorithms),
+             get_dict(depths, AI, Depths),
+             assertion(Depths \== []),
+             get_dict(default_depth, AI, DefaultDepth),
+             memberchk(DefaultDepth, Depths),
+             get_dict(default_heuristic, AI, DefaultHeuristic),
+             get_dict(heuristics, AI, Options),
+             memberchk(_{id: DefaultHeuristic, kind: _, label: _}, Options)
+           )).
+
+% ---------------------------------------------------------------------------
+% AI controllers and explanations
+% ---------------------------------------------------------------------------
+
+test(create_match_accepts_ai_controllers) :-
+    reset_web_state,
+    web:create_match(tic_tac_toe,
+        [x-human, o-ai(alpha_beta, 2, profile(balanced))], Id, View),
+    assertion(atom(Id)),
+    get_dict(controllers, View, Controllers),
+    controller_entry(o, Controllers, OEntry),
+    get_dict(type, OEntry, ai),
+    get_dict(algorithm, OEntry, alpha_beta),
+    get_dict(depth, OEntry, 2),
+    get_dict(heuristic, OEntry, balanced),
+    get_dict(heuristic_label, OEntry, "balanced profile"),
+    get_dict(label, OEntry, Label),
+    assertion(Label \== "").
+
+test(create_match_fills_missing_players_with_human) :-
+    reset_web_state,
+    web:create_match(nim, [player1-ai(alpha_beta, 2)], _, View),
+    get_dict(controllers, View, Controllers),
+    controller_entry(player2, Controllers, Entry),
+    get_dict(type, Entry, human).
+
+test(create_match_rejects_ai_heuristic_for_wrong_game,
+     [throws(error(invalid_heuristic(connect_four, _), _))]) :-
+    reset_web_state,
+    web:create_match(connect_four,
+        [red-ai(alpha_beta, 2, profile(nim_control)), yellow-human], _, _).
+
+test(create_match_rejects_invalid_algorithm,
+     [throws(error(invalid_algorithm(random_search), _))]) :-
+    reset_web_state,
+    web:create_match(tic_tac_toe, [x-ai(random_search), o-human], _, _).
+
+test(apply_move_returns_accepted_explanation) :-
+    reset_web_state,
+    web:create_match(tic_tac_toe, Id, _),
+    web:apply_move(Id, _{type: "place", row: 1, col: 1}, Result),
+    Result = ok(View),
+    get_dict(explanation, View, Explanation),
+    get_dict(type, Explanation, accepted),
+    get_dict(move, Explanation, MoveView),
+    get_dict(label, MoveView, "place(1,1)"),
+    get_dict(message, Explanation, Message),
+    assertion(Message \== "").
+
+test(apply_move_rejects_browser_move_on_ai_turn) :-
+    reset_web_state,
+    web:create_match(tic_tac_toe,
+        [x-ai(alpha_beta, 2, profile(balanced)), o-human], Id, _),
+    web:apply_move(Id, _{type: "place", row: 1, col: 1}, Result),
+    assertion(Result = error(not_human_turn(x, _))).
+
+test(apply_ai_move_rejects_ai_call_on_human_turn) :-
+    reset_web_state,
+    web:create_match(tic_tac_toe, Id, _),
+    web:apply_ai_move(Id, Result),
+    assertion(Result = error(not_ai_turn(x, human))).
+
+test(apply_ai_move_selects_and_explains) :-
+    reset_web_state,
+    web:create_match(tic_tac_toe,
+        [x-human, o-ai(alpha_beta, 2, profile(balanced))], Id, _),
+    web:apply_move(Id, _{type: "place", row: 1, col: 1}, ok(_)),
+    web:apply_ai_move(Id, Result),
+    Result = ok(View, Explanation),
+    get_dict(status, View, Status),
+    get_dict(type, Status, ongoing),
+    get_dict(player, Status, x),
+    get_dict(explanation, View, ViewExplanation),
+    get_dict(type, ViewExplanation, selected_move),
+    get_dict(algorithm, ViewExplanation, alpha_beta),
+    get_dict(depth, ViewExplanation, 2),
+    get_dict(heuristic, ViewExplanation, balanced),
+    get_dict(move, ViewExplanation, MoveView),
+    get_dict(type, MoveView, place),
+    get_dict(type, Explanation, selected_move),
+    get_dict(message, Explanation, Message),
+    assertion(Message \== "").
+
+% ---------------------------------------------------------------------------
+% Statistics and replay
+% ---------------------------------------------------------------------------
+
+test(web_moves_are_recorded_in_replay_frames) :-
+    reset_web_state,
+    web:create_match(tic_tac_toe, Id, _),
+    web:apply_move(Id, _{type: "place", row: 1, col: 1}, ok(_)),
+    web:apply_move(Id, _{type: "place", row: 2, col: 2}, ok(_)),
+    web:replay_view(Id, Replay),
+    get_dict(frames, Replay, [Frame0, Frame1, Frame2]),
+    get_dict(step, Frame0, 0),
+    get_dict(label, Frame0, "Initial position"),
+    get_dict(step, Frame1, 1),
+    get_dict(player, Frame1, x),
+    get_dict(move, Frame1, Move1),
+    get_dict(label, Move1, "place(1,1)"),
+    get_dict(step, Frame2, 2),
+    get_dict(player, Frame2, o),
+    get_dict(state, Frame2, State2),
+    get_dict(board, State2, Board2),
+    board_cell(Board2, 1, 1, x),
+    board_cell(Board2, 2, 2, o).
+
+test(web_history_lists_recorded_matches) :-
+    reset_web_state,
+    web:create_match(tic_tac_toe, Id, _),
+    web:apply_move(Id, _{type: "place", row: 1, col: 1}, ok(_)),
+    web:history_view([Row]),
+    get_dict(id, Row, Id),
+    get_dict(game, Row, tic_tac_toe),
+    get_dict(status, Row, ongoing),
+    get_dict(result, Row, "ongoing"),
+    get_dict(move_count, Row, 1).
+
+test(statistics_summarizes_completed_web_match) :-
+    reset_web_state,
+    web:create_match(tic_tac_toe, Id, _),
+    play_scripted_ttt_win(Id),
+    web:match_view(Id, View),
+    get_dict(status, View, Finished),
+    get_dict(type, Finished, finished),
+    get_dict(result, Finished, "win(x)"),
+    web:replay_view(Id, Replay),
+    get_dict(result, Replay, "win(x)"),
+    get_dict(frames, Replay, Frames),
+    length(Frames, 6),
+    web:statistics_view(Stats),
+    get_dict(totals, Stats, Totals),
+    get_dict(matches, Totals, 1),
+    get_dict(completed, Totals, 1),
+    get_dict(draws, Totals, 0),
+    get_dict(moves, Totals, 5),
+    get_dict(games, Stats, [GameRow]),
+    get_dict(game, GameRow, tic_tac_toe),
+    get_dict(completed, GameRow, 1),
+    get_dict(wins, GameRow, 1),
+    get_dict(moves, GameRow, 5),
+    get_dict(players, Stats, PlayerRows),
+    dict_row(player, x, PlayerRows, XRow),
+    get_dict(games, XRow, 1),
+    get_dict(wins, XRow, 1),
+    get_dict(losses, XRow, 0),
+    dict_row(player, o, PlayerRows, ORow),
+    get_dict(games, ORow, 1),
+    get_dict(wins, ORow, 0),
+    get_dict(losses, ORow, 1),
+    get_dict(controllers, Stats, ControllerRows),
+    dict_row(type, human, ControllerRows, HumanRow),
+    get_dict(type, HumanRow, human),
+    get_dict(games, HumanRow, 2),
+    get_dict(wins, HumanRow, 1),
+    get_dict(losses, HumanRow, 1),
+    get_dict(draws, HumanRow, 0).
+
 % ---------------------------------------------------------------------------
 % HTTP surface
 % ---------------------------------------------------------------------------
@@ -205,8 +407,11 @@ test(http_api_round_trip) :-
 
 http_exercise(Port) :-
     format(atom(Base), 'http://localhost:~w', [Port]),
+    statistics:clear_history,
+    web:clear_matches,
     assert_games_endpoint(Base),
     assert_match_lifecycle(Base),
+    assert_ai_and_insights(Base),
     assert_static_shell(Base).
 
 assert_games_endpoint(Base) :-
@@ -247,8 +452,97 @@ assert_static_shell(Base) :-
     format(atom(RootURL), '~w/', [Base]),
     http_get(RootURL, Shell, [status_code(200), value_string_as(string)]),
     sub_string(Shell, _, _, _, "MesaLog"),
+    sub_string(Shell, _, _, _, "Engine insight"),
+    sub_string(Shell, _, _, _, "setup-dialog"),
     format(atom(ScriptURL), '~w/app.js', [Base]),
     http_get(ScriptURL, Script, [status_code(200), value_string_as(string)]),
-    sub_string(Script, _, _, _, "postMove").
+    sub_string(Script, _, _, _, "postMove"),
+    sub_string(Script, _, _, _, "runAiTurn"),
+    sub_string(Script, _, _, _, "openInsights"),
+    sub_string(Script, _, _, _, "renderReplay").
+
+% assert_ai_and_insights(+Base)
+% Exercises the AI turn endpoint, the human/AI turn guards, explanations,
+% replay frames, aggregate statistics, and the history list over HTTP.
+assert_ai_and_insights(Base) :-
+    web:clear_matches,
+    statistics:clear_history,
+    format(atom(CreateURL), '~w/api/match', [Base]),
+    http_post(CreateURL,
+              json(_{game: tic_tac_toe,
+                     controllers: _{x: _{type: "human"},
+                                    o: _{type: "ai",
+                                          algorithm: "alpha_beta",
+                                          depth: 2,
+                                          heuristic: "balanced"}}}),
+              Created,
+              [json_object(dict), value_string_as(atom), status_code(201)]),
+    get_dict(id, Created, Id),
+    get_dict(match, Created, CreatedView),
+    get_dict(controllers, CreatedView, Controllers),
+    controller_entry(o, Controllers, OController),
+    get_dict(type, OController, ai),
+    get_dict(algorithm, OController, alpha_beta),
+    get_dict(depth, OController, 2),
+    format(atom(MoveURL), '~w/api/match/~w/move', [Base, Id]),
+    http_post(MoveURL, json(_{type: "place", row: 1, col: 1}), HumanMove,
+              [json_object(dict), value_string_as(atom), status_code(200)]),
+    get_dict(match, HumanMove, HumanView),
+    get_dict(explanation, HumanView, HumanExplanation),
+    get_dict(type, HumanExplanation, accepted),
+    http_post(MoveURL, json(_{type: "place", row: 2, col: 2}), RejectedHuman,
+              [json_object(dict), value_string_as(atom), status_code(400)]),
+    get_dict(error, RejectedHuman, _),
+    format(atom(AiURL), '~w/api/match/~w/ai', [Base, Id]),
+    http_post(AiURL, json(_{}), AiMove,
+              [json_object(dict), value_string_as(atom), status_code(200)]),
+    get_dict(match, AiMove, AiView),
+    get_dict(explanation, AiView, AiExplanation),
+    get_dict(type, AiExplanation, selected_move),
+    get_dict(algorithm, AiExplanation, alpha_beta),
+    get_dict(depth, AiExplanation, 2),
+    get_dict(heuristic, AiExplanation, balanced),
+    get_dict(move, AiExplanation, AiMoveView),
+    get_dict(type, AiMoveView, place),
+    http_post(AiURL, json(_{}), RejectedAi,
+              [json_object(dict), value_string_as(atom), status_code(400)]),
+    get_dict(error, RejectedAi, _),
+    format(atom(ReplayURL), '~w/api/match/~w/replay', [Base, Id]),
+    http_get(ReplayURL, ReplayBody,
+             [json_object(dict), value_string_as(atom), status_code(200)]),
+    get_dict(replay, ReplayBody, Replay),
+    get_dict(frames, Replay, Frames),
+    length(Frames, 3),
+    format(atom(StatsURL), '~w/api/statistics', [Base]),
+    http_get(StatsURL, StatsBody,
+             [json_object(dict), value_string_as(atom), status_code(200)]),
+    get_dict(statistics, StatsBody, Stats),
+    get_dict(totals, Stats, Totals),
+    get_dict(matches, Totals, 1),
+    get_dict(completed, Totals, 0),
+    get_dict(moves, Totals, 2),
+    format(atom(HistoryURL), '~w/api/history', [Base]),
+    http_get(HistoryURL, HistoryBody,
+             [json_object(dict), value_string_as(atom), status_code(200)]),
+    get_dict(matches, HistoryBody, [HistoryRow]),
+    get_dict(id, HistoryRow, Id),
+    get_dict(move_count, HistoryRow, 2),
+    % Select values from the setup form are JSON strings; a string depth must
+    % normalize to an integer controller option.
+    http_post(CreateURL,
+              json(_{game: connect_four,
+                     controllers: _{red: _{type: "ai",
+                                          algorithm: "alpha_beta",
+                                          depth: "2",
+                                          heuristic: "balanced"},
+                                    yellow: _{type: "human"}}}),
+              StringDepthCreated,
+              [json_object(dict), value_string_as(atom), status_code(201)]),
+    get_dict(match, StringDepthCreated, StringDepthView),
+    get_dict(controllers, StringDepthView, StringControllers),
+    controller_entry(red, StringControllers, RedController),
+    get_dict(depth, RedController, 2),
+    get_dict(algorithm, RedController, alpha_beta),
+    get_dict(heuristic, RedController, balanced).
 
 :- end_tests(phase8_web).

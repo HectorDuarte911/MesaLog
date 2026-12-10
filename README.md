@@ -41,7 +41,7 @@ Thanks to this separation, the same engine can run different games as long as th
 - **Move and state explanation**: support for inspecting why a decision or evaluation was made, including AI evaluations and selected moves.
 - **Move DSL**: expressive notation for entering moves.
 - **History and statistics**: storage and querying of matches, results, and metrics.
-- **Visual web UI**: a local browser interface served by SWI-Prolog, with human-vs-human play for all three games and a JSON API behind it.
+- **Visual web UI**: a local browser interface served by SWI-Prolog with human, AI, and mixed matches, per-side AI configuration, engine explanations, statistics, history, and replay for all three games.
 - **Declarative design**: the state is represented as an immutable term transformed through predicates (without destructive mutation of the board).
 
 ## 🚀 Quick Start
@@ -193,14 +193,14 @@ mesalog/
     ├── phase7_integration_tests.pl   # Phase 7 cross-module integration checks
     ├── phase7_validation_tests.pl    # Phase 7 representative scenarios and demo checks
     ├── phase7_polish_tests.pl        # Phase 7 display and human-input polish checks
-    └── phase8_web_tests.pl           # Phase 8 JSON conversion and live HTTP surface checks
+    └── phase8_web_tests.pl           # Phase 8 JSON, AI-turn, replay, statistics, and HTTP checks
 ```
 
 > This structure reflects the implemented project. Modules are `src/game.pl`, `src/engine.pl`, `src/mesalog.pl`, `src/arbiter.pl`, `src/explanation.pl`, `src/ai.pl`, `src/ai_stats.pl`, `src/heuristics.pl`, `src/dsl.pl`, `src/statistics.pl`, `src/human.pl`, `src/web.pl`, `src/games/nim.pl`, `src/games/tic_tac_toe.pl`, and `src/games/connect_four.pl`, with named profiles in `config/profiles.pl`, static assets in `web/`, validated by `tests/phase1_core_tests.pl`, `tests/phase2_nim_tests.pl`, `tests/phase2_tic_tac_toe_tests.pl`, `tests/phase2_connect_four_tests.pl`, `tests/phase2_conformance_tests.pl`, `tests/phase3_arbiter_tests.pl`, `tests/phase3_explanation_tests.pl`, `tests/phase3_engine_integration_tests.pl`, `tests/phase3_conformance_tests.pl`, `tests/phase4_minimax_tests.pl`, `tests/phase4_alpha_beta_tests.pl`, `tests/phase4_search_control_tests.pl`, `tests/phase4_validation_tests.pl`, `tests/phase5_heuristic_framework_tests.pl`, `tests/phase5_feature_extraction_tests.pl`, `tests/phase5_profiles_tests.pl`, `tests/phase5_ai_integration_tests.pl`, `tests/phase5_validation_tests.pl`, `tests/phase6_dsl_tests.pl`, `tests/phase6_statistics_tests.pl`, `tests/phase6_statistics_query_tests.pl`, `tests/phase6_validation_tests.pl`, `tests/phase7_integration_tests.pl`, `tests/phase7_validation_tests.pl`, `tests/phase7_polish_tests.pl`, and `tests/phase8_web_tests.pl`. The runnable demos are `examples/ai_demo.pl`, `examples/heuristics_demo.pl`, `examples/statistics_demo.pl`, `examples/integration_demo.pl`, and `examples/web_ui.pl`.
 
 ## 🌐 Visual Web UI
 
-MesaLog ships with a local browser interface served by SWI-Prolog. It is a thin presentation layer over the same engine: every click is converted to an internal move, validated by the arbiter, applied immutably, and returned as a new view.
+MesaLog ships with a local browser interface served by SWI-Prolog. It is a thin presentation layer over the same engine: every click is converted to an internal move, validated by the arbiter, applied immutably, and returned as a new view. The same page also drives AI-controlled turns, shows explanations, and browses statistics, history, and replays.
 
 ### ▶️ Run It
 
@@ -217,9 +217,13 @@ Open the printed URL (by default `http://localhost:8080/`). Use `Ctrl+C` to stop
 ### 🎮 What You Can Do
 
 - Pick **Nim**, **Tic-Tac-Toe**, or **Connect Four** from the header.
-- Play human vs human on the same browser (hotseat).
-- Click cells or drop columns, or use the `Take N` buttons in Nim.
-- See whose turn it is, a live move log, legal-move highlighting, and a result overlay.
+- Start a quick human-vs-AI match, or open **New match** to choose a controller per side.
+- Configure each AI side independently: minimax or alpha-beta, a depth limit (including unlimited where the game allows it), and a built-in heuristic or named profile such as `balanced`, `solid`, `tactical`, or `nim_control`.
+- Play hotseat human vs human, human vs AI, or watch AI vs AI; AI turns advance automatically in the browser.
+- Click cells or drop columns, or use the `Take N` buttons in Nim; only legal moves are enabled.
+- Read the **Engine insight** card after every accepted human move and every AI move: move, algorithm, depth, heuristic, score, and a readable message.
+- Open **Insights** for aggregate statistics (totals, by game, by controller, by player) and the recorded match history.
+- Replay any recorded match frame by frame with the same board renderer used during play.
 - Start a new match at any time; the current match is remembered across page reloads.
 
 ### 🧩 JSON API
@@ -228,21 +232,45 @@ The client only talks to these endpoints:
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/api/games` | Game catalog (id, name, kind, players, move type). |
-| `POST` | `/api/match` | Create a match from `{"game":"tic_tac_toe"}`. |
-| `GET` | `/api/match/:id` | Current view of a match. |
-| `POST` | `/api/match/:id/move` | Apply a move such as `{"type":"place","row":2,"col":3}`, `{"type":"drop","col":4}`, or `{"type":"remove","heap":1,"amount":2}`. |
+| `GET` | `/api/games` | Game catalog: id, name, kind, players, move type, and valid AI algorithms, depths, and heuristics. |
+| `POST` | `/api/match` | Create a match from `{"game":"tic_tac_toe","controllers":{...}}`; omitted players default to human. |
+| `GET` | `/api/match/:id` | Current view, including controllers, turn owner, and the latest explanation. |
+| `POST` | `/api/match/:id/move` | Apply a human move such as `{"type":"place","row":2,"col":3}`, `{"type":"drop","col":4}`, or `{"type":"remove","heap":1,"amount":2}`. |
+| `POST` | `/api/match/:id/ai` | Advance exactly one AI-controlled turn; returns the new match view and the selected-move explanation. |
+| `GET` | `/api/match/:id/replay` | Numbered replay frames with self-contained state and status for ongoing or finished matches. |
+| `GET` | `/api/statistics` | Aggregate totals plus per-game, per-player, and per-controller summaries. |
+| `GET` | `/api/history` | Recorded matches with controllers, result, status, and ply count. |
 | `GET` | `/` | Static app shell, styles, and client script. |
 
-A successful response has the shape `{"ok":true,"match":{...}}`. Errors use `{"ok":false,"error":"..."}` with `400` for invalid moves and `404` for unknown matches.
+A match can mix controller styles and per-side AI configuration:
+
+```json
+{
+  "game": "connect_four",
+  "controllers": {
+    "red": { "type": "human" },
+    "yellow": {
+      "type": "ai",
+      "algorithm": "alpha_beta",
+      "depth": 2,
+      "heuristic": "balanced"
+    }
+  }
+}
+```
+
+`depth` accepts a number, a numeric string (HTML selects send strings), or `"unlimited"` where the game advertises it. `heuristic` accepts `none`, a built-in name (`material`, `positional`, `mobility`), or a profile name such as `balanced`. Invalid algorithms, depths, or per-game heuristics are rejected at creation time with a readable message.
+
+A successful response has the shape `{"ok":true,"match":{...}}`; the AI endpoint also returns `"explanation"`. Errors use `{"ok":false,"error":"..."}` with `400` for invalid moves, configurations, or turn ownership, and `404` for unknown matches.
 
 ### 🏛️ Design Notes
 
-- `src/web.pl` contains no game rules. It delegates creation to `engine:init_match/3` and moves to `mesalog:try_move/3`, so the arbiter remains the single gate for legality.
-- Live matches are stored in a dynamic predicate and every read-modify-write cycle runs under `with_mutex/2`, because the HTTP server handles requests in worker threads.
-- The browser receives JSON-ready dicts (`state`, `status`, `legal_moves`, `moves`) and renders them per game kind (`heaps` or `grid`); it never parses Prolog terms.
-- The static files are resolved relative to `src/web.pl`, so the server works from any current directory.
-- The current scope is human vs human. AI controllers, heuristics, explanations, and replay/statistics in the browser are natural extensions of the same API.
+- `src/web.pl` contains no game rules. It delegates creation to `engine:init_match/3`, human moves to `mesalog:try_move/3`, and AI moves to the same search selectors and explanation hooks used by the engine controllers, then passes the selected move through `mesalog:try_move/3` as well. The arbiter remains the single gate for legality.
+- AI explanations come from `explanation:explain_selected_move/6` with the `ai_search(Algorithm, Player, Depth, Heuristic)` context, so the message, algorithm, depth, heuristic, and score cannot drift from the search that produced the move. Accepted human moves reuse `explanation:explain_move/5`.
+- Live matches are stored in a dynamic registry keyed by UUID and every read-modify-write cycle runs under `with_mutex/2`, because the HTTP server handles requests in worker threads. The browser is prevented from calling the move endpoint on an AI turn and from calling the AI endpoint on a human turn.
+- Every live match is also recorded in `src/statistics.pl`, so replay frames and aggregate reports share the same state snapshots. Recording is best-effort: a history failure never makes a legal move unplayable.
+- The browser receives JSON-ready dicts (`state`, `status`, `controllers`, `turn`, `legal_moves`, `moves`, `explanation`) and renders them per game kind (`heaps` or `grid`); it never parses Prolog terms. The client is classic JavaScript with no build step.
+- Static files are resolved relative to `src/web.pl`, so the server works from any current directory.
 
 ## 🔌 Generic Game Interface
 
@@ -761,7 +789,7 @@ swipl -q -g "consult('tests/phase7_validation_tests.pl'), run_tests, halt."
 # Phase 7 display and human-input polish tests
 swipl -q -g "consult('tests/phase7_polish_tests.pl'), run_tests, halt."
 
-# Phase 8 web JSON conversion and live HTTP surface tests
+# Phase 8 web JSON, AI-turn, replay, statistics, and live HTTP tests
 swipl -q -g "consult('tests/phase8_web_tests.pl'), run_tests, halt."
 
 # Heuristic profiles, search, and per-agent match demo
@@ -931,7 +959,7 @@ Result = win(player2).
 
 ## 🚧 Project Status
 
-MesaLog is a **complete implementation of the core engine, games, arbiter, explanations, minimax/alpha-beta AI, configurable heuristics, the move DSL, human/AI move sources, match history, aggregate statistics, and a local visual web UI**. Phases 1–7 are implemented and covered by automated tests; the Phase 8 visual layer is implemented as an MVP (HTTP skeleton, JSON API, and human-vs-human play). This README documents the architecture, APIs, commands, and demo scenarios.
+MesaLog is a **complete implementation of the core engine, games, arbiter, explanations, minimax/alpha-beta AI, configurable heuristics, the move DSL, human/AI move sources, match history, aggregate statistics, and a local visual web UI with AI setup, explanations, insights, and replay**. Phases 1–8 are implemented and covered by automated tests. This README documents the architecture, APIs, commands, and demo scenarios.
 
 **Phase 1 (Core Architecture & Generic Engine) progress:**
 - **Completed:** Generic game interface contract (`src/game.pl`), match engine with controller-based step transitions (`src/engine.pl`), module integration/composition and structured validation/error flow (`src/mesalog.pl`), and minimal interface-conformance/smoke validation tests (`tests/phase1_core_tests.pl`).
@@ -984,18 +1012,20 @@ MesaLog is a **complete implementation of the core engine, games, arbiter, expla
 **Phase 8 (Visual Web Layer) progress:**
 - **Completed (Subphase 1 - HTTP skeleton and JSON API):** `src/web.pl` starts/stops the SWI-Prolog HTTP server, registers dispatch handlers, serves static files, and exposes `GET /api/games`, `POST /api/match`, `GET /api/match/:id`, and `POST /api/match/:id/move`. Live matches are kept in an in-memory dynamic registry with UUID identifiers and `with_mutex/2` protection. Incoming JSON moves are normalized to internal terms and applied only through `mesalog:try_move/3`, so the arbiter stays authoritative.
 - **Completed (Subphase 2 - Board rendering and human moves):** `web/index.html`, `web/style.css`, and `web/app.js` provide a responsive interface with a game selector, board renderers for heaps and grids, legal-move highlighting, turn/status display, move log, result overlay, and new-match controls. The client is a thin `fetch` consumer of the JSON API and never evaluates rules locally.
-- **Completed (Validation):** `tests/phase8_web_tests.pl` covers state/status/move conversion, registry behavior, invalid payloads, known errors, and a live HTTP round trip on a dynamic port (catalog, create, move, state, rejected move, unknown match, and static assets).
-- **Deferred:** AI controls, heuristic selection, explanations, replay, and statistics inside the browser (planned as later Phase 8 subphases on top of the same API).
+- **Completed (Subphase 3 - AI controls, heuristics, and explanations):** match creation accepts one controller per player, mixing `human` with `ai(Algorithm)`, `ai(Algorithm, Depth)`, or `ai(Algorithm, Depth, Heuristic)`. The catalog advertises valid algorithms, depths, and per-game heuristics, and invalid configurations are rejected before play. `POST /api/match/:id/ai` advances exactly one AI turn using the same search selectors and explanation hooks as the engine controllers, then validates the selected move through `mesalog:try_move/3`. Match views add `controllers`, `turn`, and `explanation`; the setup dialog configures each side, the **Engine insight** card renders accepted-human and selected-AI reasoning, and the browser advances AI turns automatically while rejecting calls on the wrong turn kind.
+- **Completed (Subphase 4 - Statistics, history, and replay):** every web match is recorded in `src/statistics.pl` under its UUID. `GET /api/statistics` summarizes totals plus per-game, per-player, and per-controller results; `GET /api/history` lists recorded matches; and `GET /api/match/:id/replay` returns numbered, self-contained frames for ongoing or finished games. The Insights dialog renders the aggregate tables and history, and the replay dialog steps through frames with the shared board renderer.
+- **Completed (Validation):** `tests/phase8_web_tests.pl` now has 33 tests covering state/status/move conversion, controller validation, AI turns and turn guards, explanation payloads, replay frames, history, aggregate statistics, string-normalized depth values, the static shell, and a live HTTP round trip on a dynamic port (catalog, create, human move, rejected human move, AI move, rejected AI move, replay, statistics, history, and assets).
+- **Pending in Phase 8:** none. Phase 8 is complete as a local presentation layer; deployment, authentication, and persistent storage remain out of scope.
 
-The project is feature-complete across Phases 1–7, with a working Phase 8 MVP web interface. Further work would be new games, additional heuristics, or richer UI layers on top of the existing contracts.
+The project is feature-complete across Phases 1–8, including a working local visual interface for human, AI, and mixed matches with explainability, statistics, and replay.
 
 ## 🏁 Release Readiness
 
-- **Automated coverage:** 417 tests across 26 test files, covering Phases 1–8 (396 core tests plus 21 web-layer tests).
+- **Automated coverage:** 429 tests across 26 test files, covering Phases 1–8 (396 core tests plus 33 web-layer tests).
 - **Runnable demos:** `examples/integration_demo.pl` (full walkthrough), plus `examples/ai_demo.pl`, `examples/heuristics_demo.pl`, `examples/statistics_demo.pl`, and `examples/web_ui.pl`.
 - **Web interface:** `swipl -q examples/web_ui.pl`, then open `http://localhost:8080/`; static assets live in `web/` and the API/session layer in `src/web.pl`.
 - **Configuration:** named profiles in `config/profiles.pl`; machine-specific overrides can live in gitignored `config/local_*.pl` files.
-- **Suggested milestone:** commit the Phase 7 work and tag it `v1.0.0` for delivery; treat Phase 8 as a post-release visual layer.
+- **Suggested milestone:** commit the Phase 8 work and tag it `v1.0.0` for delivery; the visual layer is now a complete local interface rather than a post-release extra.
 
 ## 👥 Authorship and Context
 

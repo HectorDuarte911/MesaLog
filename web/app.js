@@ -4,6 +4,10 @@
  * legal: it sends the structured move to the Prolog server, which validates it
  * through the arbiter and returns the new match view. When the server answers
  * with ok:false, the move is rejected and the toast explains why.
+ *
+ * AI turns follow the same rule. The browser asks /api/match/:id/ai for one
+ * turn; the server runs the AI search selectors, explains the choice, and gates
+ * the selected move through the arbiter before returning the next match view.
  */
 
 "use strict";
@@ -20,13 +24,19 @@ const PLAYER_NAMES = {
 const state = {
   catalog: [],
   currentGame: "tic_tac_toe",
+  setupGame: "tic_tac_toe",
   match: null,
+  statistics: null,
+  history: [],
+  replay: null,
+  replayIndex: 0,
   busy: false,
 };
 
 const els = {
   gamePicker: document.getElementById("game-picker"),
   newMatch: document.getElementById("new-match"),
+  openInsights: document.getElementById("open-insights"),
   players: document.getElementById("players"),
   status: document.getElementById("status"),
   board: document.getElementById("board"),
@@ -37,10 +47,34 @@ const els = {
   overlay: document.getElementById("overlay"),
   overlayResult: document.getElementById("overlay-result"),
   overlayNew: document.getElementById("overlay-new"),
+  overlayInsights: document.getElementById("overlay-insights"),
   toast: document.getElementById("toast"),
+  explanationKind: document.getElementById("explanation-kind"),
+  explanationMessage: document.getElementById("explanation-message"),
+  explanationMeta: document.getElementById("explanation-meta"),
+  setupDialog: document.getElementById("setup-dialog"),
+  setupTitle: document.getElementById("setup-title"),
+  setupPlayers: document.getElementById("setup-players"),
+  setupStart: document.getElementById("setup-start"),
+  insightsDialog: document.getElementById("insights-dialog"),
+  statTotals: document.getElementById("stat-totals"),
+  statGames: document.getElementById("stat-games"),
+  statControllers: document.getElementById("stat-controllers"),
+  statPlayers: document.getElementById("stat-players"),
+  historyCount: document.getElementById("history-count"),
+  matchHistory: document.getElementById("match-history"),
+  replayDialog: document.getElementById("replay-dialog"),
+  replayTitle: document.getElementById("replay-title"),
+  replayBoard: document.getElementById("replay-board"),
+  replaySlider: document.getElementById("replay-slider"),
+  replayPrev: document.getElementById("replay-prev"),
+  replayNext: document.getElementById("replay-next"),
+  replayLabel: document.getElementById("replay-label"),
+  replayStatus: document.getElementById("replay-status"),
 };
 
 let toastTimer = null;
+let aiTimer = null;
 
 /* -------------------------------------------------------------------------- */
 /* Server API                                                                 */
@@ -97,8 +131,7 @@ function forgetMatch() {
 /* -------------------------------------------------------------------------- */
 
 async function init() {
-  els.newMatch.addEventListener("click", newMatch);
-  els.overlayNew.addEventListener("click", newMatch);
+  bindEvents();
 
   try {
     const { games } = await api("/api/games");
@@ -111,49 +144,268 @@ async function init() {
   }
 }
 
+function bindEvents() {
+  els.newMatch.addEventListener("click", () => openSetup(state.currentGame));
+  els.overlayNew.addEventListener("click", () => openSetup(state.currentGame));
+  els.overlayInsights.addEventListener("click", openInsights);
+  els.openInsights.addEventListener("click", openInsights);
+  els.setupStart.addEventListener("click", startMatchFromSetup);
+
+  document.querySelectorAll("[data-close]").forEach((button) => {
+    button.addEventListener("click", () => closeDialog(button.dataset.close));
+  });
+
+  els.replayPrev.addEventListener("click", () => stepReplay(-1));
+  els.replayNext.addEventListener("click", () => stepReplay(1));
+  els.replaySlider.addEventListener("input", () => {
+    const value = Number(els.replaySlider.value);
+    state.replayIndex = Number.isFinite(value) ? value : 0;
+    renderReplay();
+  });
+}
+
 async function resumeOrCreate() {
   const stored = recallMatch();
 
   if (stored) {
     try {
       const { match } = await api(`/api/match/${encodeURIComponent(stored)}`);
-      state.match = match;
-      state.currentGame = match.game;
-      render();
+      applyMatch(match);
       return;
     } catch (_) {
       forgetMatch();
     }
   }
 
-  await newMatch();
+  await createQuickMatch(state.currentGame);
 }
 
-async function newMatch() {
+function applyMatch(match) {
+  state.match = match;
+  state.currentGame = match.game;
+  rememberMatch(match.id);
+  render();
+}
+
+async function createQuickMatch(gameId) {
+  const game = catalogGame(gameId);
+  if (!game) {
+    return;
+  }
+
   try {
     const { match } = await api("/api/match", {
       method: "POST",
-      body: JSON.stringify({ game: state.currentGame }),
+      body: JSON.stringify({
+        game: gameId,
+        controllers: defaultControllers(game),
+      }),
     });
-    state.match = match;
-    rememberMatch(match.id);
-    render();
+    applyMatch(match);
   } catch (error) {
     toast(error.message);
   }
 }
 
-async function selectGame(game) {
-  if (state.currentGame === game && state.match) {
-    return;
-  }
-  state.currentGame = game;
-  renderGamePicker();
-  await newMatch();
+function selectGame(game) {
+  openSetup(game);
 }
 
+function catalogGame(gameId) {
+  return state.catalog.find((game) => game.id === gameId) || null;
+}
+
+function defaultControllers(game) {
+  const controllers = {};
+  game.players.forEach((player, index) => {
+    controllers[player] =
+      index === 0 ? { type: "human" } : defaultAiSpec(game);
+  });
+  return controllers;
+}
+
+function defaultAiSpec(game) {
+  return {
+    type: "ai",
+    algorithm: game.ai.default_algorithm,
+    depth: game.ai.default_depth,
+    heuristic: game.ai.default_heuristic,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Match setup                                                                */
+/* -------------------------------------------------------------------------- */
+
+function openSetup(gameId) {
+  const game = catalogGame(gameId);
+  if (!game) {
+    return;
+  }
+
+  state.setupGame = gameId;
+  els.setupTitle.textContent = game.name;
+  els.setupPlayers.replaceChildren();
+
+  game.players.forEach((player, index) => {
+    els.setupPlayers.append(setupRow(game, player, index));
+  });
+
+  if (!els.setupDialog.open) {
+    els.setupDialog.showModal();
+  }
+}
+
+function setupRow(game, player, index) {
+  const row = document.createElement("div");
+  row.className = "controller-row";
+  row.dataset.player = player;
+
+  const head = document.createElement("div");
+  head.className = "controller-head";
+
+  const name = document.createElement("span");
+  name.className = `controller-name p-${player}`;
+
+  const dot = document.createElement("span");
+  dot.className = "dot";
+
+  const label = document.createElement("span");
+  label.textContent = prettyPlayer(player);
+
+  name.append(dot, label);
+
+  const typeSelect = document.createElement("select");
+  typeSelect.className = "type-select";
+  typeSelect.setAttribute("aria-label", `${prettyPlayer(player)} controller`);
+  for (const [value, text] of [
+    ["human", "Human"],
+    ["ai", "AI"],
+  ]) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = text;
+    typeSelect.append(option);
+  }
+  typeSelect.value = index === 0 ? "human" : "ai";
+
+  head.append(name, typeSelect);
+
+  const fields = document.createElement("div");
+  fields.className = "controller-fields";
+  fields.hidden = typeSelect.value !== "ai";
+
+  const algorithmSelect = optionSelect(
+    "algorithm-select",
+    "Algorithm",
+    game.ai.algorithms.map((algorithm) => [algorithm, algorithmLabel(algorithm)]),
+    game.ai.default_algorithm
+  );
+
+  const depthSelect = optionSelect(
+    "depth-select",
+    "Depth",
+    game.ai.depths.map((depth) => [
+      String(depth),
+      depth === "unlimited" ? "Unlimited" : String(depth),
+    ]),
+    String(game.ai.default_depth)
+  );
+
+  const heuristicSelect = optionSelect(
+    "heuristic-select",
+    "Heuristic",
+    game.ai.heuristics.map((heuristic) => [heuristic.id, heuristic.label]),
+    game.ai.default_heuristic
+  );
+
+  fields.append(algorithmSelect, depthSelect, heuristicSelect);
+
+  typeSelect.addEventListener("change", () => {
+    fields.hidden = typeSelect.value !== "ai";
+  });
+
+  row.append(head, fields);
+  return row;
+}
+
+function optionSelect(className, labelText, options, defaultValue) {
+  const wrapper = document.createElement("label");
+  wrapper.className = "field";
+  wrapper.textContent = labelText;
+
+  const select = document.createElement("select");
+  select.className = className;
+
+  for (const [value, text] of options) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = text;
+    select.append(option);
+  }
+
+  select.value = defaultValue;
+  if (!select.value && options.length) {
+    select.value = options[0][0];
+  }
+
+  wrapper.append(select);
+  return wrapper;
+}
+
+function readSetup() {
+  const controllers = {};
+
+  for (const row of els.setupPlayers.querySelectorAll(".controller-row")) {
+    const player = row.dataset.player;
+    const type = row.querySelector(".type-select").value;
+
+    if (type === "human") {
+      controllers[player] = { type: "human" };
+    } else {
+      controllers[player] = {
+        type: "ai",
+        algorithm: row.querySelector(".algorithm-select").value,
+        depth: row.querySelector(".depth-select").value,
+        heuristic: row.querySelector(".heuristic-select").value,
+      };
+    }
+  }
+
+  return controllers;
+}
+
+async function startMatchFromSetup() {
+  const game = state.setupGame;
+  const controllers = readSetup();
+
+  els.setupStart.disabled = true;
+  try {
+    const { match } = await api("/api/match", {
+      method: "POST",
+      body: JSON.stringify({ game, controllers }),
+    });
+    els.setupDialog.close();
+    applyMatch(match);
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    els.setupStart.disabled = false;
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Playing                                                                    */
+/* -------------------------------------------------------------------------- */
+
 async function postMove(move) {
-  if (state.busy || !state.match || state.match.status.type === "finished") {
+  const match = state.match;
+  if (state.busy || !match || match.status.type === "finished") {
+    return;
+  }
+
+  if (match.turn && match.turn.type !== "human") {
+    toast("This side is controlled by the AI. Wait for its move.");
     return;
   }
 
@@ -161,21 +413,71 @@ async function postMove(move) {
   els.board.classList.add("busy");
 
   try {
-    const { match } = await api(
-      `/api/match/${encodeURIComponent(state.match.id)}/move`,
+    const { match: next } = await api(
+      `/api/match/${encodeURIComponent(match.id)}/move`,
       {
         method: "POST",
         body: JSON.stringify(move),
       }
     );
-    state.match = match;
-    rememberMatch(match.id);
-    render();
+    applyMatch(next);
   } catch (error) {
     toast(error.message);
   } finally {
     state.busy = false;
     els.board.classList.remove("busy");
+    scheduleAiTurn();
+  }
+}
+
+function scheduleAiTurn() {
+  clearTimeout(aiTimer);
+  const match = state.match;
+
+  if (
+    !match ||
+    state.busy ||
+    match.status.type !== "ongoing" ||
+    !match.turn ||
+    match.turn.type !== "ai"
+  ) {
+    return;
+  }
+
+  aiTimer = setTimeout(runAiTurn, 550);
+}
+
+async function runAiTurn() {
+  const match = state.match;
+  if (
+    !match ||
+    state.busy ||
+    match.status.type !== "ongoing" ||
+    !match.turn ||
+    match.turn.type !== "ai"
+  ) {
+    return;
+  }
+
+  state.busy = true;
+  els.board.classList.add("busy");
+
+  let advanced = false;
+  try {
+    const { match: next } = await api(
+      `/api/match/${encodeURIComponent(match.id)}/ai`,
+      { method: "POST" }
+    );
+    advanced = true;
+    applyMatch(next);
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    state.busy = false;
+    els.board.classList.remove("busy");
+    if (advanced) {
+      scheduleAiTurn();
+    }
   }
 }
 
@@ -189,7 +491,6 @@ function render() {
     return;
   }
 
-  state.currentGame = match.game;
   renderGamePicker();
   renderPlayers(match);
   renderStatus(match);
@@ -197,6 +498,8 @@ function render() {
   renderMoves(match);
   renderHint(match);
   renderOverlay(match);
+  renderExplanation(match);
+  scheduleAiTurn();
 }
 
 function renderGamePicker() {
@@ -238,7 +541,14 @@ function renderPlayers(match) {
     const label = document.createElement("span");
     label.textContent = prettyPlayer(player);
 
-    chip.append(dot, label);
+    const controller = (match.controllers || []).find(
+      (entry) => entry.player === player
+    );
+    const tag = document.createElement("span");
+    tag.className = "controller-tag";
+    tag.textContent = controller && controller.type === "ai" ? "AI" : "Human";
+
+    chip.append(dot, label, tag);
     els.players.append(chip);
   }
 }
@@ -264,23 +574,36 @@ function renderStatus(match) {
 }
 
 function renderBoard(match) {
+  renderBoardInto(els.board, match, true);
+}
+
+function renderBoardInto(container, match, interactive) {
   if (match.state.kind === "heaps") {
-    renderNim(match);
+    renderNimInto(container, match, interactive);
   } else {
-    renderGrid(match);
+    renderGridInto(container, match, interactive);
   }
 }
 
-function renderGrid(match) {
+function canPlayNow(match, interactive) {
+  return (
+    interactive &&
+    match.status.type !== "finished" &&
+    (!match.turn || match.turn.type === "human")
+  );
+}
+
+function renderGridInto(container, match, interactive) {
   const { rows, cols, board } = match.state;
   const finished = match.status.type === "finished";
-  const legal = match.legal_moves || [];
+  const legal = interactive ? match.legal_moves || [] : [];
+  const canPlay = canPlayNow(match, interactive);
 
-  els.board.className =
+  container.className =
     "board grid " + (match.game === "connect_four" ? "c4" : "ttt");
-  els.board.style.setProperty("--cols", cols);
-  els.board.style.setProperty("--rows", rows);
-  els.board.replaceChildren();
+  container.style.setProperty("--cols", cols);
+  container.style.setProperty("--rows", rows);
+  container.replaceChildren();
 
   if (match.game === "tic_tac_toe") {
     const winning = finished ? tttWinningCells(board) : new Set();
@@ -299,7 +622,7 @@ function renderGrid(match) {
         }
 
         const playable =
-          !finished &&
+          canPlay &&
           legal.some(
             (move) =>
               move.type === "place" &&
@@ -321,7 +644,7 @@ function renderGrid(match) {
           );
         }
 
-        els.board.append(cell);
+        container.append(cell);
       }
     }
     return;
@@ -342,7 +665,7 @@ function renderGrid(match) {
         cell.classList.add(`mark-${mark}`);
       }
 
-      const playable = !finished && playableCols.has(col + 1);
+      const playable = canPlay && playableCols.has(col + 1);
       cell.disabled = !playable;
       cell.setAttribute("aria-label", `Drop in column ${col + 1}`);
 
@@ -351,21 +674,22 @@ function renderGrid(match) {
           postMove({ type: "drop", col: col + 1 })
         );
         cell.addEventListener("mouseenter", () =>
-          highlightColumn(col + 1, true)
+          highlightColumn(container, col + 1, true)
         );
         cell.addEventListener("mouseleave", () =>
-          highlightColumn(col + 1, false)
+          highlightColumn(container, col + 1, false)
         );
       }
 
-      els.board.append(cell);
+      container.append(cell);
     }
   }
 }
 
-function renderNim(match) {
+function renderNimInto(container, match, interactive) {
   const finished = match.status.type === "finished";
-  const legal = match.legal_moves || [];
+  const legal = interactive ? match.legal_moves || [] : [];
+  const canPlay = canPlayNow(match, interactive);
   const legalByHeap = new Map();
 
   for (const move of legal) {
@@ -378,8 +702,8 @@ function renderNim(match) {
     legalByHeap.get(move.heap).add(move.amount);
   }
 
-  els.board.className = "board heaps";
-  els.board.replaceChildren();
+  container.className = "board heaps";
+  container.replaceChildren();
 
   match.state.heaps.forEach((count, index) => {
     const heapIndex = index + 1;
@@ -416,7 +740,7 @@ function renderNim(match) {
       button.type = "button";
       button.className = "take";
       button.textContent = `Take ${amount}`;
-      button.disabled = finished || !amounts.has(amount);
+      button.disabled = !canPlay || !amounts.has(amount);
       if (!button.disabled) {
         button.addEventListener("click", () =>
           postMove({ type: "remove", heap: heapIndex, amount })
@@ -426,7 +750,7 @@ function renderNim(match) {
     }
 
     heap.append(head, tokens, buttons);
-    els.board.append(heap);
+    container.append(heap);
   });
 }
 
@@ -470,6 +794,58 @@ function renderMoves(match) {
   els.moveLog.scrollTop = els.moveLog.scrollHeight;
 }
 
+function renderExplanation(match) {
+  const explanation = match.explanation || { type: "none" };
+  const type = explanation.type || "none";
+
+  if (type === "none") {
+    els.explanationKind.textContent = "idle";
+    els.explanationMessage.textContent =
+      "Play a move or let the AI move to see the engine's reasoning.";
+    els.explanationMeta.replaceChildren();
+    return;
+  }
+
+  const kindLabels = {
+    selected_move: "AI move",
+    accepted: "accepted",
+    evaluation: "evaluation",
+  };
+  els.explanationKind.textContent = kindLabels[type] || type;
+
+  els.explanationMessage.textContent =
+    explanation.message || "The engine accepted this move.";
+
+  const chips = [];
+  if (explanation.move && explanation.move !== "none") {
+    chips.push([explanation.move.label, true]);
+  }
+  if (explanation.algorithm && explanation.algorithm !== "none") {
+    chips.push([algorithmLabel(explanation.algorithm), false]);
+  }
+  if (explanation.depth && explanation.depth !== "none") {
+    chips.push([`depth ${explanation.depth}`, false]);
+  }
+  if (explanation.heuristic_label) {
+    chips.push([explanation.heuristic_label, false]);
+  }
+  if (
+    explanation.score !== null &&
+    explanation.score !== undefined &&
+    explanation.score !== "none"
+  ) {
+    chips.push([`score ${formatScore(explanation.score)}`, false]);
+  }
+
+  els.explanationMeta.replaceChildren();
+  for (const [text, accent] of chips) {
+    const chip = document.createElement("span");
+    chip.className = "meta-chip" + (accent ? " accent" : "");
+    chip.textContent = text;
+    els.explanationMeta.append(chip);
+  }
+}
+
 const HOW_TO = {
   tic_tac_toe:
     "Players alternate placing X and O on a 3×3 grid. Line up three of your marks in a row, column, or diagonal to win.",
@@ -492,6 +868,14 @@ function renderHint(match) {
     connect_four: "Click a column to drop your disc.",
     nim: 'Choose a heap and click "Take N" to remove objects.',
   };
+
+  if (match.turn && match.turn.type === "ai") {
+    els.hint.textContent = `${prettyPlayer(
+      match.status.player
+    )} is controlled by the AI — the engine is selecting a move.`;
+    return;
+  }
+
   els.hint.textContent = `${prettyPlayer(match.status.player)} to move — ${
     turns[match.game] || ""
   }`;
@@ -506,20 +890,262 @@ function renderOverlay(match) {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Statistics and replay                                                      */
+/* -------------------------------------------------------------------------- */
+
+async function openInsights() {
+  try {
+    const [statsResult, historyResult] = await Promise.all([
+      api("/api/statistics"),
+      api("/api/history"),
+    ]);
+
+    state.statistics = statsResult.statistics;
+    state.history = historyResult.matches;
+
+    renderStatistics(state.statistics);
+    renderHistory(state.history);
+
+    if (!els.insightsDialog.open) {
+      els.insightsDialog.showModal();
+    }
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+function renderStatistics(stats) {
+  const totals = stats.totals || {};
+  els.statTotals.replaceChildren();
+
+  for (const [label, value] of [
+    ["Matches", totals.matches || 0],
+    ["Completed", totals.completed || 0],
+    [plural(totals.draws || 0, "Draw", "Draws"), totals.draws || 0],
+    [plural(totals.moves || 0, "Ply", "Plies"), totals.moves || 0],
+  ]) {
+    const card = document.createElement("div");
+    card.className = "stat-total";
+
+    const strong = document.createElement("strong");
+    strong.textContent = String(value);
+
+    const span = document.createElement("span");
+    span.textContent = label;
+
+    card.append(strong, span);
+    els.statTotals.append(card);
+  }
+
+  renderStatTable(
+    els.statGames,
+    (stats.games || []).map((row) => [
+      row.name,
+      `${row.matches} ${plural(row.matches, "match", "matches")} · ${
+        row.completed
+      } complete · ${row.moves} ${plural(row.moves, "ply", "plies")}`,
+    ])
+  );
+
+  renderStatTable(
+    els.statControllers,
+    (stats.controllers || []).map((row) => [
+      row.label,
+      `${row.games}g · ${row.wins}W-${row.losses}L-${row.draws}D`,
+    ])
+  );
+
+  renderStatTable(
+    els.statPlayers,
+    (stats.players || []).map((row) => [
+      prettyPlayer(row.player),
+      `${row.games}g · ${row.wins}W-${row.losses}L-${row.draws}D`,
+    ])
+  );
+}
+
+function renderStatTable(container, rows) {
+  container.replaceChildren();
+
+  if (!rows.length) {
+    const empty = document.createElement("p");
+    empty.className = "stat-empty";
+    empty.textContent = "No completed data yet.";
+    container.append(empty);
+    return;
+  }
+
+  for (const [name, detail] of rows) {
+    const line = document.createElement("div");
+    line.className = "stat-line";
+
+    const nameSpan = document.createElement("span");
+    nameSpan.className = "stat-name";
+    nameSpan.textContent = name;
+
+    const detailSpan = document.createElement("span");
+    detailSpan.className = "stat-detail";
+    detailSpan.textContent = detail;
+
+    line.append(nameSpan, detailSpan);
+    container.append(line);
+  }
+}
+
+function renderHistory(rows) {
+  els.historyCount.textContent = `${rows.length} ${
+    rows.length === 1 ? "match" : "matches"
+  }`;
+  els.matchHistory.replaceChildren();
+
+  if (!rows.length) {
+    const empty = document.createElement("p");
+    empty.className = "stat-empty";
+    empty.textContent = "No matches recorded yet.";
+    els.matchHistory.append(empty);
+    return;
+  }
+
+  for (const row of rows) {
+    const item = document.createElement("div");
+    item.className = "history-item";
+
+    const main = document.createElement("div");
+    main.className = "history-main";
+
+    const title = document.createElement("div");
+    title.className = "history-title";
+
+    const gameName = document.createElement("span");
+    gameName.textContent = row.name;
+
+    const result = document.createElement("span");
+    result.className =
+      "history-result" + (row.status === "ongoing" ? " ongoing" : "");
+    result.textContent = prettyResult(row.result);
+
+    title.append(gameName, result);
+
+    const sub = document.createElement("div");
+    sub.className = "history-sub";
+    sub.textContent = `${row.move_count} ${plural(
+      row.move_count,
+      "ply",
+      "plies"
+    )} · ${(row.controllers || [])
+      .map((controller) => `${prettyPlayer(controller.player)}: ${controller.label}`)
+      .join("  ·  ")}`;
+
+    main.append(title, sub);
+
+    const actions = document.createElement("div");
+    actions.className = "history-actions";
+
+    const replay = document.createElement("button");
+    replay.type = "button";
+    replay.className = "small-button";
+    replay.textContent = "Replay";
+    replay.addEventListener("click", () => openReplay(row.id));
+    actions.append(replay);
+
+    item.append(main, actions);
+    els.matchHistory.append(item);
+  }
+}
+
+async function openReplay(id) {
+  try {
+    const { replay } = await api(
+      `/api/match/${encodeURIComponent(id)}/replay`
+    );
+    state.replay = replay;
+    state.replayIndex = 0;
+
+    els.replayTitle.textContent = `${replay.name} · ${prettyResult(
+      replay.result
+    )}`;
+    els.replaySlider.max = String(Math.max(0, replay.frames.length - 1));
+
+    if (!els.replayDialog.open) {
+      els.replayDialog.showModal();
+    }
+    renderReplay();
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+function renderReplay() {
+  const replay = state.replay;
+  if (!replay || !replay.frames.length) {
+    return;
+  }
+
+  const max = replay.frames.length - 1;
+  const index = Math.min(Math.max(state.replayIndex, 0), max);
+  state.replayIndex = index;
+
+  const frame = replay.frames[index];
+  const pseudoMatch = {
+    game: replay.game,
+    players: replay.players,
+    state: frame.state,
+    status: frame.status,
+    legal_moves: [],
+    turn: null,
+    moves: [],
+  };
+
+  renderBoardInto(els.replayBoard, pseudoMatch, false);
+
+  els.replaySlider.value = String(index);
+  els.replayLabel.textContent = `Step ${frame.step} · ${frame.label}`;
+  els.replayStatus.textContent = prettyStatus(frame.status);
+  els.replayPrev.disabled = index === 0;
+  els.replayNext.disabled = index === max;
+}
+
+function stepReplay(delta) {
+  if (!state.replay) {
+    return;
+  }
+  const max = state.replay.frames.length - 1;
+  state.replayIndex = Math.min(Math.max(state.replayIndex + delta, 0), max);
+  renderReplay();
+}
+
+/* -------------------------------------------------------------------------- */
 /* Helpers                                                                    */
 /* -------------------------------------------------------------------------- */
 
 function statusText(match) {
   if (match.status.type === "finished") {
-    const result = match.status.result;
-    if (result === "draw") {
-      return "Draw";
-    }
-    const winner = winnerFromResult(result);
-    return winner ? `${prettyPlayer(winner)} wins` : result;
+    return prettyResult(match.status.result);
   }
 
-  return `${prettyPlayer(match.status.player)} to move`;
+  const player = prettyPlayer(match.status.player);
+  if (match.turn && match.turn.type === "ai") {
+    return `${player} · ${match.turn.label} thinking…`;
+  }
+  return `${player} to move`;
+}
+
+function prettyStatus(status) {
+  if (status.type === "finished") {
+    return prettyResult(status.result);
+  }
+  return `${prettyPlayer(status.player)} to move`;
+}
+
+function prettyResult(result) {
+  if (!result || result === "ongoing") {
+    return "Ongoing";
+  }
+  if (result === "draw") {
+    return "Draw";
+  }
+  const winner = winnerFromResult(result);
+  return winner ? `${prettyPlayer(winner)} wins` : result;
 }
 
 function winnerFromResult(result) {
@@ -532,6 +1158,22 @@ function winnerFromResult(result) {
 
 function prettyPlayer(player) {
   return PLAYER_NAMES[player] || player;
+}
+
+function plural(count, singular, pluralForm = `${singular}s`) {
+  return count === 1 ? singular : pluralForm;
+}
+
+function algorithmLabel(algorithm) {
+  return algorithm === "alpha_beta" ? "Alpha-beta" : "Minimax";
+}
+
+function formatScore(score) {
+  const number = Number(score);
+  if (!Number.isFinite(number)) {
+    return String(score);
+  }
+  return Number.isInteger(number) ? String(number) : number.toFixed(2);
 }
 
 function tttWinningCells(board) {
@@ -561,16 +1203,23 @@ function tttWinningCells(board) {
   return new Set();
 }
 
-function highlightColumn(col, on) {
+function highlightColumn(container, col, on) {
   if (on) {
-    els.board.classList.add("col-hover");
+    container.classList.add("col-hover");
   } else {
-    els.board.classList.remove("col-hover");
+    container.classList.remove("col-hover");
   }
 
-  els.board
+  container
     .querySelectorAll(`.c4-cell[data-col="${col}"]`)
     .forEach((cell) => cell.classList.toggle("in-hover-col", on));
+}
+
+function closeDialog(id) {
+  const dialog = document.getElementById(id);
+  if (dialog && dialog.open) {
+    dialog.close();
+  }
 }
 
 function toast(message) {

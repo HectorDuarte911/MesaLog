@@ -21,9 +21,14 @@
 
     <nav class="game-picker" id="game-picker" aria-label="Choose a game"></nav>
 
-    <button class="new-match" id="new-match" type="button">
-      <span aria-hidden="true">↻</span> New match
-    </button>
+    <div class="top-actions">
+      <button class="ghost-button" id="open-insights" type="button">
+        <span aria-hidden="true">▦</span> Insights
+      </button>
+      <button class="new-match" id="new-match" type="button">
+        <span aria-hidden="true">↻</span> New match
+      </button>
+    </div>
   </header>
 
   <main class="layout">
@@ -39,7 +44,10 @@
           <div class="overlay-card">
             <span class="overlay-kicker">Match finished</span>
             <strong id="overlay-result"></strong>
-            <button class="overlay-button" id="overlay-new" type="button">Play again</button>
+            <div class="overlay-actions">
+              <button class="overlay-button" id="overlay-new" type="button">Play again</button>
+              <button class="overlay-button ghost" id="overlay-insights" type="button">Review match</button>
+            </div>
           </div>
         </div>
       </div>
@@ -48,6 +56,17 @@
     </section>
 
     <aside class="side-panel">
+      <section class="card explanation-card">
+        <div class="card-head">
+          <h2>Engine insight</h2>
+          <span class="pill" id="explanation-kind">idle</span>
+        </div>
+        <p class="explanation-message" id="explanation-message">
+          Play a move or let the AI move to see the engine's reasoning.
+        </p>
+        <div class="explanation-meta" id="explanation-meta"></div>
+      </section>
+
       <section class="card">
         <div class="card-head">
           <h2>Move log</h2>
@@ -68,6 +87,91 @@
       </section>
     </aside>
   </main>
+
+  <dialog class="modal" id="setup-dialog">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <span class="kicker">New match</span>
+          <h2 id="setup-title">Tic-Tac-Toe</h2>
+        </div>
+        <button class="icon-button" type="button" data-close="setup-dialog" aria-label="Close setup">×</button>
+      </div>
+      <p class="modal-note">
+        Choose who controls each side. AI turns use the engine's search selectors,
+        then the selected move is validated by the arbiter like any human move.
+      </p>
+      <div class="controller-grid" id="setup-players"></div>
+      <div class="modal-actions">
+        <button class="ghost-button" type="button" data-close="setup-dialog">Cancel</button>
+        <button class="primary-button" id="setup-start" type="button">Start match</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="modal" id="insights-dialog">
+    <div class="modal-card wide">
+      <div class="modal-head">
+        <div>
+          <span class="kicker">Recorded in memory</span>
+          <h2>Match insights</h2>
+        </div>
+        <button class="icon-button" type="button" data-close="insights-dialog" aria-label="Close insights">×</button>
+      </div>
+
+      <div class="stat-totals" id="stat-totals"></div>
+
+      <div class="stat-grid">
+        <section>
+          <h3>By game</h3>
+          <div class="stat-table" id="stat-games"></div>
+        </section>
+        <section>
+          <h3>By controller</h3>
+          <div class="stat-table" id="stat-controllers"></div>
+        </section>
+        <section>
+          <h3>By player</h3>
+          <div class="stat-table" id="stat-players"></div>
+        </section>
+      </div>
+
+      <section class="history-section">
+        <div class="card-head">
+          <h3>Match history</h3>
+          <span class="pill" id="history-count">0 matches</span>
+        </div>
+        <div class="history-list" id="match-history"></div>
+      </section>
+    </div>
+  </dialog>
+
+  <dialog class="modal" id="replay-dialog">
+    <div class="modal-card wide">
+      <div class="modal-head">
+        <div>
+          <span class="kicker">Replay</span>
+          <h2 id="replay-title">Match</h2>
+        </div>
+        <button class="icon-button" type="button" data-close="replay-dialog" aria-label="Close replay">×</button>
+      </div>
+
+      <div class="replay-stage">
+        <div class="replay-board" id="replay-board"></div>
+      </div>
+
+      <div class="replay-controls">
+        <button class="step-button" id="replay-prev" type="button" aria-label="Previous frame">←</button>
+        <input type="range" id="replay-slider" min="0" max="0" value="0" step="1" aria-label="Replay frame">
+        <button class="step-button" id="replay-next" type="button" aria-label="Next frame">→</button>
+      </div>
+
+      <div class="replay-meta">
+        <span id="replay-label">Initial position</span>
+        <span id="replay-status"></span>
+      </div>
+    </div>
+  </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
