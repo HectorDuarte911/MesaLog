@@ -137,6 +137,8 @@ MesaLog is organized into layers/components with well-defined responsibilities:
 mesalog/
 ├── README.md
 ├── .gitignore
+├── MesaLog.vbs              # Double-click launcher: hidden server + browser
+├── Stop MesaLog.vbs         # Double-click stop for the hidden server
 ├── config/                  # Configuration files
 │   └── profiles.pl          # Named heuristic profiles
 ├── docs/                    # Additional documentation (if applicable)
@@ -202,13 +204,29 @@ mesalog/
 
 MesaLog ships with a local browser interface served by SWI-Prolog. It is a thin presentation layer over the same engine: every click is converted to an internal move, validated by the arbiter, applied immutably, and returned as a new view. The same page also drives AI-controlled turns, shows explanations, and browses statistics, history, and replays.
 
+### 🖱️ Double-Click Launch (No Console)
+
+On Windows you do not need to type anything. Double-click **`MesaLog.vbs`** in the project folder. It starts the server in the background with no console window, waits until it answers, and opens the game in your default browser. Double-clicking it again while the server is running just reopens the browser.
+
+To stop the background server, double-click **`Stop MesaLog.vbs`**.
+
+For a desktop icon, right-click `MesaLog.vbs` → **Send to** → **Desktop (create shortcut)**. The launcher also accepts optional arguments: `--port 9090` and `--no-browser`.
+
+If SWI-Prolog is installed in a non-standard folder, set `MESALOG_SWIPL` to the full path of `swipl.exe`, or add its `bin` directory to `PATH`; the launcher also checks the usual `Program Files` locations.
+
+> A single portable `.exe` would have to bundle `web/`, `config/`, and `src/games/`, because those files are loaded at runtime. The launcher provides the same double-click experience today without that packaging step.
+
 ### ▶️ Run It
 
 ```bash
 swipl -q examples/web_ui.pl
 ```
 
-Open the printed URL (by default `http://localhost:8080/`). Use `Ctrl+C` to stop the server. To choose another port:
+Open the printed URL (by default `http://localhost:8080/`). Use `Ctrl+C` to stop the server. To choose another port, set `MESALOG_PORT` before starting, or call the toplevel directly:
+
+```powershell
+$env:MESALOG_PORT = 9090; swipl -q examples/web_ui.pl
+```
 
 ```prolog
 ?- use_module(src/web), web:serve(9090).
